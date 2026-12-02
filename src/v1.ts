@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { stripVTControlCharacters } from 'node:util';
 import chalk from 'chalk';
 import type { Argv } from 'yargs';
 import * as agent from './agent.ts';
@@ -507,6 +508,27 @@ export const table = (pairs: Pairs): string[] => {
       return `${chalk.gray(head)}  ${line}`;
     }),
   );
+};
+
+/**
+ * Lays rows out under gray column headers, each column as wide as its
+ * widest cell. A cell can be colored: widths count only what's shown.
+ * The last column isn't padded, so no line ends in spaces.
+ */
+export const columns = (
+  headers: readonly string[],
+  cells: ReadonlyArray<readonly string[]>,
+): string[] => {
+  const shown = (cell: string): number => stripVTControlCharacters(cell).length;
+  const widths = headers.map((header, i) =>
+    Math.max(header.length, ...cells.map((row) => shown(row[i] ?? ''))),
+  );
+  const pad = (cell: string, i: number, last: boolean): string =>
+    last ? cell : cell + ' '.repeat(widths[i]! - shown(cell));
+  const line = (row: readonly string[]): string =>
+    row.map((cell, i) => pad(cell, i, i === row.length - 1)).join('  ');
+
+  return [chalk.gray(line(headers)), ...cells.map(line)];
 };
 
 /** Prints label and value pairs as a table, indented, then a blank line. */

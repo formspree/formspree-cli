@@ -9,7 +9,7 @@ const builder = (yargs: Argv) =>
   v1.options(yargs).positional('form', {
     type: 'string',
     demandOption: true,
-    describe: "The form's hashid",
+    describe: "The form's id, form_…, or its hashid",
   });
 
 const handler = v1.run(async (args: Args<typeof builder>) => {
@@ -31,7 +31,10 @@ export const command: Command<typeof builder> = {
   command: 'get <form>',
   describe: 'Shows a form with its fields and actions',
   builder: withExamples(builder, [
-    ['$0 forms get xyzabcde', 'Shows the form, its fields and its actions'],
+    [
+      '$0 forms get form_2pn3z4prqzza1',
+      'Shows the form, its fields and its actions',
+    ],
   ]),
   handler,
 };

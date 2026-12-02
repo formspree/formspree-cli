@@ -151,7 +151,7 @@ const remove = async (
 };
 
 /**
- * Deletes the forms, saying so for each one. Resolves with the hashids of
+ * Deletes the forms, saying so for each one. Resolves with the ids of
  * those deleted, or with null once one can't be: the reason has been
  * reported by then, with how far it got.
  */
@@ -164,7 +164,7 @@ const empty = async (
   for (const form of inside) {
     const response = await v1.call(args, {
       method: 'delete',
-      path: `/api/v1/forms/${v1.segment(form.hashid)}`,
+      path: `/api/v1/forms/${v1.segment(form.id)}`,
     });
     if (!response) {
       console.error(
@@ -172,7 +172,7 @@ const empty = async (
       );
       return null;
     }
-    deleted.push(form.hashid);
+    deleted.push(form.id);
     if (!args.json) log.success(`Form deleted: ${forms.line(form)}`);
   }
   return deleted;

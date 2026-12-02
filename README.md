@@ -69,6 +69,11 @@ formspree forms update <form-id> --webhook https://example.com/hook
 formspree forms delete <form-id>
 ```
 
+A form has two ids. Its id, like `form_2pn3z4prqzza1`, is the one the CLI
+shows. Its hashid, like `xyzabcde`, is the one in its endpoint,
+`https://formspree.io/f/xyzabcde`. Use the hashid in your site's code. A
+command that takes a form takes either id.
+
 Run in a terminal, `projects create` and `forms create` ask for each value
 they weren't given. Pick from a list with the arrow keys, tick apps with
 space, press Enter to skip a question that's optional, and Ctrl+C to stop

@@ -14,6 +14,7 @@
 - `forms create` prints an HTML snippet for the new form, and a link to more code examples.
 - `forms create` and `projects create` show the new form or project in a note: that it was created, with its id in the Formspree red, over its details. Next steps are boxed wherever they're shown, errors included.
 - `forms delete` with no form id lists your forms to pick from, in a terminal.
+- Show a form by its `form_…` id, and its hashid on a row of its own. Every command that takes a form takes either id.
 - Add `projects delete`. It deletes the project's forms first, once you agree in a terminal or pass `--yes --forms`, and with no project id it lists your projects to pick from.
 - Add `open`, which opens the dashboard, a form's or project's page, or the docs in your browser. `--url` prints the link instead.
 - A command that needs a login and finds none offers to log in, in a terminal, then carries on.
