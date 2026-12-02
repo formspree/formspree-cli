@@ -199,6 +199,8 @@ export interface ValidationResult {
 export interface Submission {
   /** `sub_…` */
   id: string;
+  /** The form it came to, `form_…`. */
+  form_id: string;
   created_at: string;
   /** The values sent, by field name. Left out with `exclude=content`. */
   fields?: Record<string, unknown>;
@@ -223,6 +225,8 @@ export type ExportFormat = 'csv' | 'json';
 /** A file of a form's submissions, made in the background. */
 export interface SubmissionExport {
   id: string;
+  /** The form whose submissions it holds, `form_…`. */
+  form_id: string;
   status: 'pending' | 'completed' | 'error';
   /** The file, once completed. The link works for an hour. */
   url: string | null;

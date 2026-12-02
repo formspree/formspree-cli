@@ -90,8 +90,9 @@ export const page = (
 ) =>
   v1.call<SubmissionsResponse>(args, {
     method: 'get',
-    path: `/api/v1/forms/${v1.segment(form)}/submissions`,
+    path: '/api/v1/submissions',
     params: {
+      form_id: form,
       limit: String(limit),
       ...(cursor ? { cursor } : {}),
       ...(content ? {} : { exclude: 'content' }),

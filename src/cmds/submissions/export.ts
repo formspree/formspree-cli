@@ -16,8 +16,7 @@ const builder = (yargs: Argv) =>
     .idempotencyOption(v1.options(yargs))
     .positional('form', {
       type: 'string',
-      demandOption: true,
-      describe: "The form's id, form_…, or its hashid",
+      describe: "The form's id, form_…, or its hashid. Not needed with --id",
     })
     .option('format', {
       choices: ['json', 'csv'] as const,
@@ -40,14 +39,11 @@ type ExportArgs = Args<typeof builder>;
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
-const path = (form: string, id?: string): string =>
-  `/api/v1/forms/${v1.segment(form)}/submissions/export${
-    id ? `/${v1.segment(id)}` : ''
-  }`;
+const exportPath = (id: string): string => `/api/v1/exports/${v1.segment(id)}`;
 
 /** The command that checks on an export. */
-const checkCommand = (form: string, id: string): string =>
-  `formspree submissions export ${form} --id ${id}`;
+const checkCommand = (id: string): string =>
+  `formspree submissions export --id ${id}`;
 
 /**
  * Asks after the export until it's no longer pending, or until it has
@@ -65,7 +61,7 @@ const finish = async (
     await sleep(POLL_INTERVAL);
     const response = await v1.call<ExportResponse>(
       args,
-      { method: 'get', path: path(args.form, current.id) },
+      { method: 'get', path: exportPath(current.id) },
       { settled: (answered) => answered || waiting.clear() },
     );
     if (!response) return null;
@@ -83,7 +79,7 @@ const report = (args: ExportArgs, done: SubmissionExport): void => {
     return;
   }
 
-  const again = checkCommand(args.form, done.id);
+  const again = checkCommand(done.id);
   if (done.status === 'completed' && done.url) {
     log.success('Export ready');
     console.log(`  ${chalk.cyan(done.url)}`);
@@ -95,18 +91,39 @@ const report = (args: ExportArgs, done: SubmissionExport): void => {
   }
 };
 
+/** Starts an export of the form's submissions, or checks on one. */
+const begin = (args: ExportArgs) => {
+  if (args.id) {
+    return v1.call<ExportResponse>(args, {
+      method: 'get',
+      path: exportPath(args.id),
+    });
+  }
+  if (!args.form) {
+    throw new v1.UsageError(
+      'Say which form to export: formspree submissions export <form>',
+      {
+        code: 'MISSING_ARGUMENT',
+        next: [
+          {
+            step: 'list_forms',
+            detail: 'List the forms to find the one to export, by its id.',
+            command: 'formspree forms list --json',
+          },
+        ],
+      },
+    );
+  }
+  return v1.call<ExportResponse>(args, {
+    method: 'post',
+    path: '/api/v1/exports',
+    data: { form_id: args.form, format: args.format },
+    headers: v1.idempotencyHeaders(args),
+  });
+};
+
 const handler = v1.run(async (args: ExportArgs) => {
-  const response = args.id
-    ? await v1.call<ExportResponse>(args, {
-        method: 'get',
-        path: path(args.form, args.id),
-      })
-    : await v1.call<ExportResponse>(args, {
-        method: 'post',
-        path: path(args.form),
-        data: { format: args.format },
-        headers: v1.idempotencyHeaders(args),
-      });
+  const response = await begin(args);
   if (!response) return;
 
   const started = response.data.export;
@@ -120,7 +137,7 @@ const handler = v1.run(async (args: ExportArgs) => {
 });
 
 export const command: Command<typeof builder> = {
-  command: 'export <form>',
+  command: 'export [form]',
   describe: "Makes a file of a form's submissions and prints its link",
   builder: withExamples(builder, [
     [
@@ -132,7 +149,7 @@ export const command: Command<typeof builder> = {
       'Starts the export and prints its id',
     ],
     [
-      '$0 submissions export form_2pn3z4prqzza1 --id <export-id>',
+      '$0 submissions export --id <export-id>',
       'Checks on an export, or gets a new link to its file',
     ],
   ]),

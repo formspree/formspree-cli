@@ -144,7 +144,7 @@ In a terminal, the command asks before it shows the next page. Where nobody can 
 
 `forms get` asks in a terminal if you want to see the submissions of the form. Give `--submissions` to show them without the question, or `--no-submissions` to skip it. With `--json --submissions`, the first page of submissions goes in the same JSON document as the form.
 
-`submissions get <form-id> <submission-id>` shows one submission. `submissions delete` deletes one, and asks first. Where nobody can answer, give `--yes`. If you run it in a terminal without a submission ID, it lists the newest submissions so that you can pick one.
+`submissions get <submission-id>` shows one submission. `submissions delete <submission-id>` deletes one, and asks first. Where nobody can answer, give `--yes`. A submission ID is unique across Formspree, so these two commands do not need the form. If you run `submissions delete` in a terminal without a submission ID, it asks for the form, then lists its newest submissions so that you can pick one. Give `--form` to skip the question about the form.
 
 `submissions export` makes a file of all the submissions of a form, and prints a link to it:
 
@@ -152,7 +152,7 @@ In a terminal, the command asks before it shows the next page. Where nobody can 
 formspree submissions export <form-id> --format csv
 ```
 
-The command waits until the file is ready. The link works for one hour. To get a new link, run the command again with `--id` and the ID of the export. With `--no-wait`, the command prints the export when it starts, and does not wait.
+The command waits until the file is ready. The link works for one hour. To get a new link, run `formspree submissions export --id <export-id>`. This command does not need the form. With `--no-wait`, the command prints the export when it starts, and does not wait.
 
 ### Testing a submission
 

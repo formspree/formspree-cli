@@ -22,7 +22,8 @@ vi.mock('axios');
 vi.mock('@clack/prompts', () => import('../helpers/clack.ts'));
 
 const FORM = 'form_2pn3z4prqzza1';
-const API = `https://formspree.io/api/v1/forms/${FORM}`;
+const API = 'https://formspree.io/api/v1';
+const FORM_URL = `${API}/forms/${FORM}`;
 
 // Times are shown in the reader's zone: the tests read them in UTC.
 process.env.TZ = 'UTC';
@@ -36,9 +37,10 @@ const submission = (
   },
 ): Submission => ({
   id,
+  form_id: FORM,
   created_at: '2026-12-02T12:00:00Z',
   ...(fields ? { fields } : {}),
-  links: { self: `${API}/submissions/${id}`, form: API },
+  links: { self: `${API}/submissions/${id}`, form: FORM_URL },
 });
 
 const ada = submission('sub_2pbfeqrs7zzbx', {
@@ -51,6 +53,18 @@ const bob = submission('sub_2pbfeqrs7zzby', {
   message: 'Hi',
 });
 
+/** The forms list, for the picker. */
+const forms = [
+  {
+    id: FORM,
+    name: 'Contact form',
+    project_id: null,
+    hashid: 'xyzabcde',
+    url: 'https://formspree.io/f/xyzabcde',
+    key: null,
+  },
+];
+
 const pageOf = (
   submissions: Submission[],
   next: string | null = null,
@@ -58,7 +72,7 @@ const pageOf = (
   submissions,
   has_more: next !== null,
   next_cursor: next,
-  links: { self: `${API}/submissions`, form: API },
+  links: { self: `${API}/submissions?form_id=${FORM}`, form: FORM_URL },
 });
 
 /** Answers the submission list with `pages`, by the cursor asked for. */
@@ -118,7 +132,7 @@ describe('submissions list', () => {
       {
         method: 'get',
         url: `${API}/submissions`,
-        params: { limit: '20' },
+        params: { form_id: FORM, limit: '20' },
       },
     ]);
     const shown = output(console.log);
@@ -138,7 +152,11 @@ describe('submissions list', () => {
 
     await run(list, { ...defaults, content: false });
 
-    expect(requests()[0]?.params).toEqual({ limit: '20', exclude: 'content' });
+    expect(requests()[0]?.params).toEqual({
+      form_id: FORM,
+      limit: '20',
+      exclude: 'content',
+    });
     const shown = output(console.log);
     expect(shown).toMatch(/^ {2}ID {17}Received$/m);
     expect(shown).toMatch(/^ {2}sub_2pbfeqrs7zzbx {2}2 Dec 2026/m);
@@ -179,8 +197,8 @@ describe('submissions list', () => {
       { kind: 'confirm', message: 'Show the next 1?' },
     ]);
     expect(requests().map((r) => r.params)).toEqual([
-      { limit: '1' },
-      { limit: '1', cursor: 'sub_2pbfeqrs7zzbx' },
+      { form_id: FORM, limit: '1' },
+      { form_id: FORM, limit: '1', cursor: 'sub_2pbfeqrs7zzbx' },
     ]);
     expect(output(console.log)).toContain('bob@example.com');
     expect(output(console.log)).not.toContain('More submissions');
@@ -203,6 +221,7 @@ describe('submissions list', () => {
     await run(list, { ...defaults, cursor: 'sub_2pbfeqrs7zzbx' });
 
     expect(requests()[0]?.params).toEqual({
+      form_id: FORM,
       limit: '20',
       cursor: 'sub_2pbfeqrs7zzbx',
     });
@@ -262,7 +281,7 @@ describe('submissions get', () => {
   it('shows the submission', async () => {
     answer(200, { submission: ada });
 
-    await run(get, { form: FORM, submission: ada.id });
+    await run(get, { submission: ada.id });
 
     expect(requests()).toEqual([
       { method: 'get', url: `${API}/submissions/sub_2pbfeqrs7zzbx` },
@@ -273,7 +292,7 @@ describe('submissions get', () => {
   it('prints it as JSON with --json', async () => {
     answer(200, { submission: ada });
 
-    await run(get, { form: FORM, submission: ada.id, json: true });
+    await run(get, { submission: ada.id, json: true });
 
     expect(JSON.parse(output(console.log))).toEqual({ submission: ada });
   });
@@ -283,7 +302,7 @@ describe('submissions delete', () => {
   it('deletes with --yes', async () => {
     answer(204, '');
 
-    await run(del, { form: FORM, submission: ada.id, yes: true });
+    await run(del, { submission: ada.id, yes: true });
 
     expect(requests()).toEqual([
       { method: 'delete', url: `${API}/submissions/sub_2pbfeqrs7zzbx` },
@@ -296,7 +315,7 @@ describe('submissions delete', () => {
   it('refuses without --yes when nobody can confirm', async () => {
     setTTY(false);
 
-    await run(del, { form: FORM, submission: ada.id });
+    await run(del, { submission: ada.id });
 
     expect(request).not.toHaveBeenCalled();
     expect(output(console.error)).toContain('--yes');
@@ -310,7 +329,7 @@ describe('submissions delete', () => {
     setTTY(true);
     const { asked } = answerPrompts(answers);
 
-    await run(del, { form: FORM, submission: ada.id });
+    await run(del, { submission: ada.id });
 
     expect(asked).toEqual([
       { kind: 'confirm', message: 'Delete submission sub_2pbfeqrs7zzbx?' },
@@ -320,16 +339,29 @@ describe('submissions delete', () => {
   });
 
   describe('with no submission named', () => {
+    const other = {
+      ...forms[0]!,
+      id: 'form_8kq4m7wvxh3c9',
+      name: 'Newsletter',
+    };
+    const LIST = {
+      method: 'get',
+      url: `${API}/submissions`,
+      params: { form_id: FORM, limit: '20' },
+    };
+
     beforeEach(() => {
       setTTY(true);
-      request.mockImplementation((config: SentRequest) =>
-        config.method === 'delete'
-          ? response(204, '')
-          : response(200, pageOf([ada, bob])),
-      );
+      request.mockImplementation((config: SentRequest) => {
+        if (config.method === 'delete') return response(204, '');
+        if (config.url === `${API}/forms`) {
+          return response(200, { forms: [...forms, other] });
+        }
+        return response(200, pageOf([ada, bob]));
+      });
     });
 
-    it('lists the newest to pick from, then asks before deleting', async () => {
+    it("lists --form's newest to pick from, then asks before deleting", async () => {
       const { asked } = answerPrompts(['', true]);
 
       await run(del, { form: FORM });
@@ -337,13 +369,46 @@ describe('submissions delete', () => {
       expect(asked[0]?.kind).toBe('select');
       expect(asked[0]?.message).toBe('Submission to delete');
       expect(asked[0]?.options?.map(plain)).toEqual([
-        expect.stringMatching(/^2 Dec 2026, 12:00 {2}ada@example\.com$/),
-        expect.stringMatching(/^2 Dec 2026, 12:00 {2}bob@example\.com$/),
+        '2 Dec 2026, 12:00  ada@example.com',
+        '2 Dec 2026, 12:00  bob@example.com',
       ]);
+      expect(asked[1]).toEqual({
+        kind: 'confirm',
+        message: 'Delete submission sub_2pbfeqrs7zzbx?',
+      });
       expect(requests()).toEqual([
-        { method: 'get', url: `${API}/submissions`, params: { limit: '20' } },
+        LIST,
         { method: 'delete', url: `${API}/submissions/sub_2pbfeqrs7zzbx` },
       ]);
+    });
+
+    it('asks which form first without --form', async () => {
+      const { asked } = answerPrompts(['Contact form', '', true]);
+
+      await run(del, {});
+
+      expect(asked.map((question) => question.message)).toEqual([
+        'Form the submission came to',
+        'Submission to delete',
+        'Delete submission sub_2pbfeqrs7zzbx?',
+      ]);
+      expect(asked[0]?.options).toEqual(['Contact form', 'Newsletter']);
+      expect(requests()).toEqual([
+        { method: 'get', url: `${API}/forms` },
+        LIST,
+        { method: 'delete', url: `${API}/submissions/sub_2pbfeqrs7zzbx` },
+      ]);
+    });
+
+    it('says so when there are no forms to pick from', async () => {
+      answer(200, { forms: [] });
+
+      await run(del, {});
+
+      expect(requests()).toHaveLength(1);
+      expect(output(console.log)).toContain(
+        'No forms, so no submissions to delete',
+      );
     });
 
     it('deletes nothing when the picker is abandoned', async () => {
@@ -361,8 +426,11 @@ describe('submissions delete', () => {
       expect(request).not.toHaveBeenCalled();
       const failure = JSON.parse(output(console.log));
       expect(failure.error.code).toBe('MISSING_ARGUMENT');
+      expect(failure.error.message).toBe(
+        'Say which submission to delete: formspree submissions delete <submission>',
+      );
       expect(failure.next_steps[0].command).toBe(
-        `formspree submissions list ${FORM} --json`,
+        'formspree submissions list <form> --json',
       );
       expect(process.exitCode).toBe(2);
     });
@@ -377,9 +445,10 @@ describe('submissions export', () => {
   ) => ({
     export: {
       id: EXPORT_ID,
+      form_id: FORM,
       status,
       url,
-      links: { form: API, self: `${API}/submissions/export/${EXPORT_ID}` },
+      links: { form: FORM_URL, self: `${API}/exports/${EXPORT_ID}` },
     },
   });
   const FILE = 'https://files.example/export.csv';
@@ -411,19 +480,17 @@ describe('submissions export', () => {
     expect(requests()).toEqual([
       {
         method: 'post',
-        url: `${API}/submissions/export`,
-        data: { format: 'csv' },
+        url: `${API}/exports`,
+        data: { form_id: FORM, format: 'csv' },
       },
-      { method: 'get', url: `${API}/submissions/export/${EXPORT_ID}` },
-      { method: 'get', url: `${API}/submissions/export/${EXPORT_ID}` },
+      { method: 'get', url: `${API}/exports/${EXPORT_ID}` },
+      { method: 'get', url: `${API}/exports/${EXPORT_ID}` },
     ]);
     expect(headers(0)['Idempotency-Key']).toBe('k1');
     const shown = output(console.log);
     expect(shown).toContain('Export ready');
     expect(shown).toContain(FILE);
-    expect(shown).toContain(
-      `formspree submissions export ${FORM} --id ${EXPORT_ID}`,
-    );
+    expect(shown).toContain(`formspree submissions export --id ${EXPORT_ID}`);
   });
 
   it('prints the export as it starts with --no-wait', async () => {
@@ -435,17 +502,32 @@ describe('submissions export', () => {
     expect(JSON.parse(output(console.log))).toEqual(exported('pending'));
   });
 
-  it('checks on an export with --id', async () => {
+  it('checks on an export with --id, without the form', async () => {
     answer(200, exported('completed', FILE));
 
-    await run(exportFile, { ...defaults, id: EXPORT_ID, json: true });
+    await run(exportFile, {
+      format: 'json',
+      wait: true,
+      id: EXPORT_ID,
+      json: true,
+    });
 
     expect(requests()).toEqual([
-      { method: 'get', url: `${API}/submissions/export/${EXPORT_ID}` },
+      { method: 'get', url: `${API}/exports/${EXPORT_ID}` },
     ]);
     expect(JSON.parse(output(console.log))).toEqual(
       exported('completed', FILE),
     );
+  });
+
+  it('asks for the form when there is neither a form nor --id', async () => {
+    await run(exportFile, { format: 'json', wait: true });
+
+    expect(request).not.toHaveBeenCalled();
+    expect(output(console.error)).toContain(
+      'Say which form to export: formspree submissions export <form>',
+    );
+    expect(process.exitCode).toBe(2);
   });
 
   it('fails when the export does', async () => {
@@ -502,7 +584,11 @@ describe('forms get, then its submissions', () => {
     ]);
     expect(requests()).toEqual([
       { method: 'get', url: 'https://formspree.io/api/v1/forms/xyzabcde' },
-      { method: 'get', url: `${API}/submissions`, params: { limit: '20' } },
+      {
+        method: 'get',
+        url: `${API}/submissions`,
+        params: { form_id: FORM, limit: '20' },
+      },
     ]);
     expect(output(console.log)).toContain('ada@example.com');
   });
