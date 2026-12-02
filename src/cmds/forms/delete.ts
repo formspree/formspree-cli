@@ -13,7 +13,7 @@ const builder = (yargs: Argv) =>
     .positional('form', {
       type: 'string',
       describe:
-        "The form's hashid. Leave it out in a terminal to pick from a list",
+        "The form's id, form_…, or its hashid. Leave it out in a terminal to pick from a list",
     })
     .option('yes', {
       alias: 'y',
@@ -25,7 +25,7 @@ type DeleteArgs = Args<typeof builder>;
 
 /** The form to delete, and what to call it when asking and reporting. */
 interface Target {
-  hashid: string;
+  id: string;
   title: string;
 }
 
@@ -43,7 +43,7 @@ const pick = async (args: DeleteArgs): Promise<Target | undefined> => {
         next: [
           {
             step: 'list_forms',
-            detail: 'List the forms to find the one to delete, by its hashid.',
+            detail: 'List the forms to find the one to delete, by its id.',
             command: 'formspree forms list --json',
           },
         ],
@@ -65,14 +65,14 @@ const pick = async (args: DeleteArgs): Promise<Target | undefined> => {
   const form = await prompt.session((p) =>
     forms.pick(p, 'Form to delete', listed.data.forms),
   );
-  return { hashid: form.hashid, title: forms.line(form) };
+  return { id: form.id, title: forms.line(form) };
 };
 
 const handler = v1.run(async (args: DeleteArgs) => {
   const target =
     args.form === undefined
       ? await pick(args)
-      : { hashid: args.form, title: args.form };
+      : { id: args.form, title: args.form };
   if (!target) return;
 
   if (!args.yes) {
@@ -105,12 +105,12 @@ const handler = v1.run(async (args: DeleteArgs) => {
 
   const response = await v1.call(args, {
     method: 'delete',
-    path: `/api/v1/forms/${v1.segment(target.hashid)}`,
+    path: `/api/v1/forms/${v1.segment(target.id)}`,
   });
   if (!response) return;
 
   if (args.json) {
-    console.log(JSON.stringify({ deleted: target.hashid }, null, 2));
+    console.log(JSON.stringify({ deleted: target.id }, null, 2));
   } else {
     log.success(`Form deleted: ${target.title}`);
   }
@@ -122,7 +122,7 @@ export const command: Command<typeof builder> = {
   builder: withExamples(builder, [
     ['$0 forms delete', 'Lists the forms to pick from, then asks'],
     [
-      '$0 forms delete xyzabcde --yes',
+      '$0 forms delete form_2pn3z4prqzza1 --yes',
       'Deletes the form and its submissions without asking',
     ],
   ]),

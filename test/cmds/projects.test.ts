@@ -859,6 +859,7 @@ describe('projects delete', () => {
   const PROJECT = `/api/v1/projects/${ID}`;
 
   const contact = {
+    id: 'form_2pn3z4prqzza1',
     name: 'Contact form',
     project_id: ID,
     hashid: 'xyzabcde',
@@ -867,6 +868,7 @@ describe('projects delete', () => {
   };
   const newsletter = {
     ...contact,
+    id: 'form_8kq4m7wvxh3c9',
     name: 'Newsletter',
     hashid: 'mnopqrst',
     url: 'https://formspree.io/f/mnopqrst',
@@ -909,8 +911,8 @@ describe('projects delete', () => {
       [`get ${PROJECT}`]: [[200, { project }]],
       'get /api/v1/forms': [[200, { forms: [] }]],
       [`delete ${PROJECT}`]: [[204, '']],
-      'delete /api/v1/forms/xyzabcde': [[204, '']],
-      'delete /api/v1/forms/mnopqrst': [[204, '']],
+      'delete /api/v1/forms/form_2pn3z4prqzza1': [[204, '']],
+      'delete /api/v1/forms/form_8kq4m7wvxh3c9': [[204, '']],
     };
     // Copies, so one test's requests don't use up another's answers.
     const queues: Record<string, Answer[]> = {};
@@ -1054,8 +1056,12 @@ describe('projects delete', () => {
       await run(del, { project: ID });
 
       expect(output(console.error)).toContain(`${TITLE} has 2 forms:`);
-      expect(output(console.error)).toContain('- Contact form (xyzabcde)');
-      expect(output(console.error)).toContain('- Newsletter (mnopqrst)');
+      expect(output(console.error)).toContain(
+        '- Contact form (form_2pn3z4prqzza1)',
+      );
+      expect(output(console.error)).toContain(
+        '- Newsletter (form_8kq4m7wvxh3c9)',
+      );
       expect(plain(asked[0]?.message ?? '')).toBe(
         `Delete project ${TITLE}, its 2 forms and their submissions?`,
       );
@@ -1063,15 +1069,15 @@ describe('projects delete', () => {
         `get ${PROJECT}`,
         'get /api/v1/forms',
         `delete ${PROJECT}`,
-        'delete /api/v1/forms/xyzabcde',
-        'delete /api/v1/forms/mnopqrst',
+        'delete /api/v1/forms/form_2pn3z4prqzza1',
+        'delete /api/v1/forms/form_8kq4m7wvxh3c9',
         `delete ${PROJECT}`,
       ]);
       expect(output(console.log)).toContain(
-        'Form deleted: Contact form (xyzabcde)',
+        'Form deleted: Contact form (form_2pn3z4prqzza1)',
       );
       expect(output(console.log)).toContain(
-        'Form deleted: Newsletter (mnopqrst)',
+        'Form deleted: Newsletter (form_8kq4m7wvxh3c9)',
       );
       expect(output(console.log)).toContain(`Project deleted: ${TITLE}`);
       expect(process.exitCode).toBeUndefined();
@@ -1112,8 +1118,8 @@ describe('projects delete', () => {
       expect(asked).toEqual([]);
       expect(sent().slice(2)).toEqual([
         `delete ${PROJECT}`,
-        'delete /api/v1/forms/xyzabcde',
-        'delete /api/v1/forms/mnopqrst',
+        'delete /api/v1/forms/form_2pn3z4prqzza1',
+        'delete /api/v1/forms/form_8kq4m7wvxh3c9',
         `delete ${PROJECT}`,
       ]);
       expect(output(console.log)).toContain(`Project deleted: ${TITLE}`);
@@ -1126,7 +1132,7 @@ describe('projects delete', () => {
 
       expect(JSON.parse(output(console.log))).toEqual({
         deleted: ID,
-        forms: ['xyzabcde', 'mnopqrst'],
+        forms: ['form_2pn3z4prqzza1', 'form_8kq4m7wvxh3c9'],
       });
     });
 
@@ -1156,15 +1162,17 @@ describe('projects delete', () => {
     it('stops at a form that cannot be deleted, and leaves the project', async () => {
       serve({
         ...refusedThenDeleted,
-        'delete /api/v1/forms/mnopqrst': [[403, problem(403, 'Not yours.')]],
+        'delete /api/v1/forms/form_8kq4m7wvxh3c9': [
+          [403, problem(403, 'Not yours.')],
+        ],
       });
 
       await run(del, { project: ID, yes: true, forms: true });
 
       expect(sent().slice(2)).toEqual([
         `delete ${PROJECT}`,
-        'delete /api/v1/forms/xyzabcde',
-        'delete /api/v1/forms/mnopqrst',
+        'delete /api/v1/forms/form_2pn3z4prqzza1',
+        'delete /api/v1/forms/form_8kq4m7wvxh3c9',
       ]);
       expect(output(console.error)).toContain('Not yours. (403)');
       expect(output(console.error)).toContain(

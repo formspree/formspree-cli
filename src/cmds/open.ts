@@ -18,7 +18,7 @@ const builder = (yargs: Argv) =>
     .positional('target', {
       type: 'string',
       describe:
-        "What to open: a form's hashid, a project's id, or `docs` for the help site. Leave it out for the dashboard",
+        "What to open: a form's id or hashid, a project's id, or `docs` for the help site. Leave it out for the dashboard",
     })
     .option('url', {
       type: 'boolean',
@@ -97,7 +97,7 @@ export const command: Command<typeof builder> = {
     'Opens the dashboard, a form, a project or the docs in your browser',
   builder: withExamples(builder, [
     ['$0 open', 'Opens the dashboard'],
-    ['$0 open xyzabcde', "Opens a form's page"],
+    ['$0 open form_2pn3z4prqzza1', "Opens a form's page"],
     [
       '$0 open proj_2pn3r0jq7zz0t --url',
       "Prints a project's link without opening it",

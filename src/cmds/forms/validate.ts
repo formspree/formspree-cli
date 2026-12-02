@@ -10,7 +10,7 @@ const builder = (yargs: Argv) =>
     .positional('form', {
       type: 'string',
       demandOption: true,
-      describe: "The form's hashid",
+      describe: "The form's id, form_…, or its hashid",
     })
     .positional('fields', {
       type: 'string',

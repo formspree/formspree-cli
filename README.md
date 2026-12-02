@@ -4,56 +4,45 @@ The command line interface for [Formspree](https://formspree.io).
 
 ## Installation
 
-Run the following to install on your machine:
+The CLI needs Node 24 or later. Run this command to install the CLI:
 
 ```bash
 npm i -g @formspree/cli
 ```
 
-The CLI needs Node 24 or later.
+The install adds the `formspree` command to your path.
 
 ## Logging in
 
-Run the following to log in through your browser:
+Run this command to log in through your browser:
 
 ```bash
 formspree login
 ```
 
-The CLI prints a link and a code, and opens the link in your browser. Check
-the code matches, and approve. Over SSH, or with `--no-browser`, it only
-prints the link for you to open. The CLI stores the token in `~/.config/formspree/credentials.json`
-(or under `$XDG_CONFIG_HOME/formspree`) and refreshes it in the background. If
-the login is revoked or expires, run `formspree login` again.
+The CLI prints a link and a code, and opens the link in your browser. In the browser, make sure that the code is the same as the code in your terminal. Then approve the login. If you use SSH or the `--no-browser` flag, the CLI only prints the link. You open the link yourself.
 
-You don't have to log in first. Run in a terminal, a command that needs a
-login and finds none asks whether to log in now, and carries on with what you
-asked for once you have. Say no and it stops, as it does off a terminal.
+The CLI stores the token in `~/.config/formspree/credentials.json`. If `$XDG_CONFIG_HOME` is set, the CLI stores the token in `$XDG_CONFIG_HOME/formspree` instead. The CLI refreshes the token in the background. If the login is revoked or expires, run `formspree login` again.
 
-- `formspree whoami` lists the accounts you're logged in to.
-- `formspree logout` revokes the login and removes the stored token.
+You do not have to log in first. In a terminal, a command that needs a login and finds none offers to log in now. If you say yes, the command continues after you log in. If you say no, the command stops. Outside a terminal, the command stops and does not ask.
 
-### API keys, for CI and scripts
+`formspree whoami` lists the accounts that you are logged in to. `formspree logout` revokes the login and removes the stored token.
 
-Where nobody can approve a login in a browser, use an account API key
-(`fsk_...`) instead. Pass it with `--key` (`-k`) or set `FORMSPREE_API_KEY`;
-either one takes the place of the stored login:
+### API keys for CI and scripts
+
+In CI (continuous integration) and in scripts, nobody can approve a login in a browser. Use an account API key (`fsk_...`) there. Give the key with the `--key` (`-k`) flag, or set the `FORMSPREE_API_KEY` environment variable. The CLI then uses the key in place of the stored login:
 
 ```bash
 FORMSPREE_API_KEY=<your-api-key> formspree whoami
 ```
 
-A key is used as it is, with no refresh. If the server rejects it, fix or
-replace the key: logging in won't help. A key needs no login, so
-`formspree login` doesn't take one, and while `FORMSPREE_API_KEY` is set it's
-used instead of any login.
+The CLI uses a key as it is and does not refresh it. If the server rejects the key, fix or replace the key. A new login does not fix this problem. A key needs no login, so `formspree login` does not accept a key. While `FORMSPREE_API_KEY` is set, the CLI uses the key instead of any login.
 
-`formspree deploy` uses neither: it still takes a deploy key.
+`formspree deploy` uses neither a login nor an API key. It still uses a deploy key.
 
 ## Projects and forms
 
-Once you're logged in (or have an API key set), you can manage projects and
-forms from the command line:
+After you log in or set an API key, you can manage projects and forms with these commands:
 
 ```bash
 formspree projects list
@@ -69,30 +58,35 @@ formspree forms update <form-id> --webhook https://example.com/hook
 formspree forms delete <form-id>
 ```
 
-Run in a terminal, `projects create` and `forms create` ask for each value
-they weren't given. Pick from a list with the arrow keys, tick apps with
-space, press Enter to skip a question that's optional, and Ctrl+C to stop
-without creating anything. A name, `--project`, `--project-name` or
-`--account` on the command line answers its own question, and the rest are
-still asked:
+A form has two IDs. The CLI shows the form ID, for example `form_2pn3z4prqzza1`. The endpoint of the form uses the hashid, for example `xyzabcde` in `https://formspree.io/f/xyzabcde`. The endpoint is the URL that receives the submissions. Use the hashid in the code of your site. Every command that takes a form accepts either ID.
+
+### Creating projects and forms
+
+In a terminal, `projects create` and `forms create` ask for each value that you did not give. Use these keys to answer:
+
+- Use the arrow keys to pick an item from a list.
+- Press Space to select an app.
+- Press Enter to skip an optional question.
+- Press Ctrl+C to stop the command. The command creates nothing.
+
+A name, `--project`, `--project-name`, or `--account` on the command line answers its own question. The command still asks the other questions:
 
 ```bash
 formspree forms create "Contact" --project <project-id>
 ```
 
-An option that sets the form's contents, like `--email` or `--from`, turns the
-questions off: the form is created from the options alone.
+If you give an option that sets the contents of the form, for example `--email` or `--from`, the command asks no questions. It creates the form from the options alone.
 
-`forms create` prints the form's endpoint, an HTML snippet to paste into your
-site, a link to more code examples in the dashboard, and what's left to do:
-verify an email address, or connect an app. Without `--project` the
-form lands in the project named by `--project-name` (made if missing), else in
-"Default Project".
+`forms create` prints these items:
 
-Flags cover a form's name, key, redirect, reCAPTCHA and its email, webhook and
-app actions. For field rules, and anything else a form in `formspree.json` can
-hold, pass a JSON file with `--from`, or pipe it in with `--stdin`. Flags win
-over the file:
+- The endpoint of the form.
+- An HTML snippet to paste into your site.
+- A link to more code examples in the dashboard.
+- The steps that remain, for example to verify an email address or to connect an app.
+
+If you do not give `--project`, the form goes into the project that `--project-name` names. If that project does not exist, the CLI makes it. If you give neither option, the form goes into "Default Project".
+
+Flags set the name, the key, the redirect, and the reCAPTCHA of a form. Flags also set its email, webhook, and app actions. For field rules, and for anything else that a form in `formspree.json` can hold, give a JSON file with `--from`. You can also pipe the JSON in with `--stdin`. If a flag and the file set the same value, the flag wins:
 
 ```bash
 formspree forms create --from contact.json --project <project-id>
@@ -106,31 +100,27 @@ formspree forms create --from contact.json --project <project-id>
 }
 ```
 
-`forms update` changes only what you pass. It adds or replaces fields and
-actions, by field name and action type; it can't remove one. `forms delete` asks first, or takes
-`--yes` where nobody can answer. Run it without a form id in a
-terminal and it lists your forms to pick from.
+### Updating and deleting
 
-`projects delete` works the same way, with one difference: Formspree only
-deletes a project that has no forms, so the command deletes the project's
-forms first. In a terminal it names them and asks once for the lot. With
-`--yes` it needs `--forms` as well before it deletes any:
+`forms update` changes only the values that you give. It adds or replaces fields by field name, and actions by action type. It cannot remove a field or an action.
+
+`forms delete` asks before it deletes. Where nobody can answer, give `--yes`. If you run the command in a terminal without a form ID, it lists your forms so that you can pick one.
+
+`projects delete` works the same way, with one difference. Formspree only deletes a project that has no forms, so the command deletes the forms of the project first. In a terminal, the command names the forms and asks once for all of them. With `--yes`, the command also needs `--forms` before it deletes anything:
 
 ```bash
 formspree projects delete <project-id> --yes --forms
 ```
 
-Without `--forms`, a project that has forms is left as it is. Neither delete
-can be undone: a form's submissions go with it, and a project's email
-templates, deployment history and the API keys limited to it go with the
-project. A key limited to one project can't delete that project.
+Without `--forms`, the command does not change a project that has forms.
 
-A deleted form takes the server a moment to remove, and until then its
-project can't be deleted. The command waits up to 30 seconds for that. If it's
-still not done, nothing is lost: run `projects delete` again.
+You cannot undo a delete. When you delete a form, its submissions are deleted too. When you delete a project, its email templates, its deployment history, and the API keys that are limited to it are deleted too. An API key that is limited to one project cannot delete that project.
 
-To go to the dashboard from the command line, `open` opens a page in your
-browser:
+After you delete a form, the server takes a short time to remove it. Until the server removes the form, you cannot delete its project. The command waits up to 30 seconds. If the server is still not done, nothing is lost. Run `projects delete` again.
+
+### Opening the dashboard
+
+`formspree open` opens a dashboard page in your browser:
 
 ```bash
 formspree open               # the dashboard
@@ -139,89 +129,58 @@ formspree open <project-id>  # a project's page
 formspree open docs          # the help site
 ```
 
-It prints the link as well. With `--url` it prints the link alone and opens
-nothing, and it does the same wherever there's no browser to open: over SSH,
-or when its output is piped.
+The command also prints the link. With `--url`, it prints only the link and opens nothing. If no browser is available, the command does the same. This happens over SSH, or when the output of the command is piped.
 
-To check a submission against a form's rules without sending it, with no login
-needed:
+### Testing a submission
+
+`forms validate` tests a submission against the rules of a form. It does not send the submission, and it needs no login:
 
 ```bash
 formspree forms validate <form-id> email=ada@example.com message=Hello
 ```
 
-It exits with 1 when the submission isn't valid.
+If the submission is not valid, the command exits with 1.
 
-### In scripts
+## Scripts
 
-- The creates only ask questions in a terminal. With piped input, `--json`,
-  `--no-interactive` or any option that sets a form's contents, they ask
-  nothing and use what they were given.
-- `--json` prints the result as JSON, and nothing else, on stdout. Every
-  command takes it. For the commands that call the API the result is the
-  API's response.
-- Piped to a file or another program, the output is plain text: no banner, no
-  version line, and no borders around a new form's details or the next steps.
-  The note about which server is in use moves to stderr. Setting
-  `FORCE_COLOR=1` keeps the terminal's look, colors included.
-- A command never offers to log in with piped input or `--json`. With no
-  login it says how to get one and exits with 4.
-- `--idempotency-key <key>` on `projects create` and `forms create` makes a
-  retry safe: for 24 hours, the same key with the same options returns the
-  first result instead of creating again.
+If a script runs the CLI, these rules apply:
 
-#### AI agents
+- The create commands ask questions only in a terminal. If the input is piped, they ask nothing. If you give `--json`, `--no-interactive`, or an option that sets the contents of a form, they also ask nothing.
+- `--json` prints the result as JSON on stdout, and nothing else. Every command accepts it. For the commands that call the API, the result is the response from the API.
+- When you pipe the output to a file or to another program, the output is plain text. It has no banner, no version line, and no borders around the details of a new form or the next steps. The note about which server is in use goes to stderr. If you set `FORCE_COLOR=1`, the output looks the same as in a terminal, with colors.
+- If the input is piped or you give `--json`, a command never offers a login. If there is no login, the command tells you how to get one and exits with 4.
+- `--idempotency-key <key>` on `projects create` and `forms create` makes a retry safe. For 24 hours, the same key with the same options returns the first result. The command does not create a second project or form.
 
-When an AI coding agent runs a command, it gets JSON without asking for it:
-the result on success, and the error with its `next_steps` on failure. Pass
-`--no-json` for plain text instead.
+### AI agents
 
-The CLI takes a command to be run by an agent when its output isn't going to a
-terminal and one of these is set: `AI_AGENT`, which agents are settling on, or
-an agent's own variable (`CLAUDECODE`, `CURSOR_AGENT`, `CODEX_SANDBOX`,
-`GEMINI_CLI`, `OPENCODE` and others). A person typing in a terminal gets the
-usual output, even inside an agent's session.
+When an AI coding agent runs a command, the command prints JSON without a flag. On success, it prints the result. On failure, it prints the error with its `next_steps`. Give `--no-json` to get plain text instead.
 
-Every command's `--help` ends with examples, which is where an agent learns
-a command. A mistyped option gets a short answer that names the one that was
-probably meant.
+The CLI uses two conditions to detect an agent. First, the output does not go to a terminal. Second, an agent environment variable is set. `AI_AGENT` is a shared variable that agents are starting to use. Many agents also set their own variable, for example `CLAUDECODE`, `CURSOR_AGENT`, `CODEX_SANDBOX`, `GEMINI_CLI`, or `OPENCODE`. A person who types in a terminal gets the usual output, also inside the session of an agent.
 
-An agent has no browser to log in with, so it does it in two steps and hands
-the approval to you:
+The `--help` output of every command ends with examples. An agent learns a command from these examples. If an option is mistyped, the CLI gives a short error that names the option that was probably meant.
 
-```bash
-formspree login --json
-```
+An agent has no browser to log in with. The login then has two commands, and you approve it between them:
 
-That starts a login, prints the link and the code to check as JSON, and returns
-at once. The agent passes you the link. Once you've approved, it runs:
+1. The agent runs `formspree login --json`. This command starts a login, prints the link and the code as JSON, and returns immediately.
+2. The agent gives you the link. You open the link and approve the login.
+3. The agent runs `formspree login --complete`. This command waits up to one minute for your approval and stores the login. To change the wait time, give `--wait <seconds>`.
 
-```bash
-formspree login --complete
-```
+If you did not approve yet, `formspree login --complete` says so with `"retryable": true`. The agent can run it again. When a command finds no login, it points the agent to these steps. An API key in `FORMSPREE_API_KEY` also works, and it needs no approval.
 
-That waits up to a minute for the approval (`--wait <seconds>` changes it) and
-stores the login. If you haven't approved yet it says so, with
-`"retryable": true`, and can be run again. A command that finds no login
-points the agent at these two steps. An API key in `FORMSPREE_API_KEY` works
-too, and needs no approval.
+### Exit codes
 
-#### Exit codes
+| Code | Meaning                                                                |
+| ---- | ---------------------------------------------------------------------- |
+| 0    | The command succeeded.                                                 |
+| 1    | The command failed. The API refused the request, or an error occurred. |
+| 2    | The command line is not valid. Correct it and run the command again.   |
+| 3    | Not found. The API has no item with that ID that this login can see.   |
+| 4    | There is no login or key, or the API does not accept the login or key. |
+| 130  | You stopped the command with Ctrl+C.                                   |
 
-| Code | Meaning                                                              |
-| ---- | -------------------------------------------------------------------- |
-| 0    | It worked.                                                           |
-| 1    | It failed: the API refused the request, or something broke.          |
-| 2    | The command line can't be used as given. Fix it and run it again.    |
-| 3    | Not found: the API has nothing with that id that this login can see. |
-| 4    | No login or key, or one the API won't take.                          |
-| 130  | Stopped with Ctrl+C.                                                 |
+### Errors with `--json`
 
-#### Errors with `--json`
-
-With `--json` a failure is JSON on stdout too, with the exit code above. When
-the API refused the request, it's the API's own error as it came. When the CLI
-stopped the command itself, it's the same shape, so one reader handles both:
+With `--json`, a failure also prints JSON on stdout, with an exit code from the table above. If the API refused the request, the JSON is the error from the API, unchanged. If the CLI stopped the command itself, the JSON has the same shape. One parser can read both:
 
 ```json
 {
@@ -241,34 +200,25 @@ stopped the command itself, it's the same shape, so one reader handles both:
 }
 ```
 
-- `error.code` is a stable name to branch on. The CLI's own are
-  `INVALID_USAGE`, `MISSING_ARGUMENT`, `CONFIRMATION_REQUIRED`,
-  `INVALID_INPUT`, `NOT_LOGGED_IN`, `INVALID_KEY` and `REQUEST_FAILED`, plus a
-  few for `login`, `deploy`, `logout` and the local `formspree.json`.
-- `retryable` says whether the same command can succeed later, unchanged.
-- A step in `next_steps` has a `command` when it's a command to run as it
-  stands, like `formspree login`. It never repeats what you typed.
+The fields have these meanings:
+
+- `error.code` is a stable name that your code can branch on. The codes from the CLI are `INVALID_USAGE`, `MISSING_ARGUMENT`, `CONFIRMATION_REQUIRED`, `INVALID_INPUT`, `NOT_LOGGED_IN`, `INVALID_KEY`, and `REQUEST_FAILED`. Some other codes are for `login`, `deploy`, `logout`, and the local `formspree.json` file.
+- `retryable` is a boolean. If it is `true`, the same command can succeed later without changes.
+- If a step in `next_steps` is a command that you can run as it is, the step has a `command` field. An example is `formspree login`. This command is never the same as the command that you typed.
 
 ## Development
 
-The CLI is written in TypeScript, in `src/`. Node runs it as it is, so there's
-no build step while you work on it:
+The CLI is written in TypeScript, in `src/`. Node runs the TypeScript source directly, so you do not need a build step during development:
 
 ```bash
 npm install
 node src/cli.ts --help
 ```
 
+These scripts are available:
+
 - `npm test` runs the tests with vitest.
-- `npm run typecheck` type-checks the source and the tests.
-- `npm run build` compiles `src/` to `dist/`, which is what gets published.
-  `npm pack` and `npm publish` run it first.
-- `npm run format` formats everything with Prettier.
-
-## Releasing
-
-Run the following to publish a new version:
-
-```bash
-npm run release
-```
+- `npm run typecheck` finds type errors in the source and in the tests.
+- `npm run build` compiles `src/` to `dist/`. npm publishes `dist/`. `npm pack` and `npm publish` run the build first.
+- `npm run format` formats all files with Prettier.
+- `npm run release` publishes a new version.

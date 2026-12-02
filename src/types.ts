@@ -115,8 +115,11 @@ export interface Captcha {
 
 /** A form as the list returns it. */
 export interface FormSummary {
+  /** The form's id, `form_…`: the one to refer to it by on the API. */
+  id: string;
   name: string | null;
   project_id: string | null;
+  /** The id in its endpoint, `/f/<hashid>`: the one for a site's code. */
   hashid: string;
   url: string;
   key: string | null;

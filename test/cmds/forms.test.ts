@@ -31,6 +31,7 @@ vi.mock('axios');
 vi.mock('@clack/prompts', () => import('../helpers/clack.ts'));
 
 const summary = {
+  id: 'form_2pn3z4prqzza1',
   name: 'Contact form',
   project_id: 'proj_2pn3r0jq7zz0t',
   hashid: 'xyzabcde',
@@ -40,9 +41,9 @@ const summary = {
   created_at: 'Tue, 13 Oct 2026 04:20:11 GMT',
   verified: true,
   links: {
-    self: 'https://formspree.io/api/v1/forms/xyzabcde',
+    self: 'https://formspree.io/api/v1/forms/form_2pn3z4prqzza1',
     project: 'https://formspree.io/api/v1/projects/proj_2pn3r0jq7zz0t',
-    validate: 'https://formspree.io/api/v1/forms/xyzabcde/validate',
+    validate: 'https://formspree.io/api/v1/forms/form_2pn3z4prqzza1/validate',
     dashboard: 'https://formspree.io/forms/xyzabcde',
   },
 };
@@ -128,18 +129,39 @@ afterEach(() => {
 });
 
 describe('forms list', () => {
-  it('lists forms with their endpoints', async () => {
+  it('lists forms in a table, under column headers', async () => {
     login(credentialsFile);
-    answer(200, { forms: [summary], links: { self: 'x' } });
+    const loose = {
+      ...summary,
+      id: 'form_8kq4m7wvxh3c9',
+      name: null,
+      hashid: 'mnopqrst',
+      url: 'https://formspree.io/f/mnopqrst',
+      project_id: null,
+    };
+    answer(200, { forms: [summary, loose], links: { self: 'x' } });
 
     await run(list, {});
 
     expect(requests()).toEqual([
       { method: 'get', url: 'https://formspree.io/api/v1/forms' },
     ]);
-    const shown = output(console.log);
-    expect(shown).toContain('Contact form (xyzabcde)');
-    expect(shown).toContain('https://formspree.io/f/xyzabcde');
+    expect(output(console.log)).toBe(
+      [
+        '',
+        '  Name           ID                  Form POST URL                    Project',
+        '  Contact form   form_2pn3z4prqzza1  https://formspree.io/f/xyzabcde  proj_2pn3r0jq7zz0t',
+        '  Untitled form  form_8kq4m7wvxh3c9  https://formspree.io/f/mnopqrst  -',
+        '',
+      ].join('\n'),
+    );
+    // Cyan, as the links in `forms get` are. The table above is the same
+    // text with the colors off, so the color doesn't move the columns.
+    const raw = vi
+      .mocked(console.log)
+      .mock.calls.map((args) => args.join(' '))
+      .join('\n');
+    expect(raw).toContain(chalk.cyan('https://formspree.io/f/xyzabcde'));
   });
 
   it('narrows to one project with --project', async () => {
@@ -164,7 +186,7 @@ describe('forms get', () => {
       { method: 'get', url: 'https://formspree.io/api/v1/forms/xyzabcde' },
     ]);
     const shown = output(console.log);
-    expect(shown).toContain('Contact form (xyzabcde)');
+    expect(shown).toContain('Contact form (form_2pn3z4prqzza1)');
     expect(shown).toContain('https://formspree.io/f/xyzabcde');
     expect(shown).toContain('proj_2pn3r0jq7zz0t');
     expect(shown).toContain('email type email, required');
@@ -175,6 +197,23 @@ describe('forms get', () => {
     expect(shown).toContain('mailchimp · needs connection');
     expect(shown).toContain('webhook · active');
     expect(shown).toContain('https://formspree.io/forms/xyzabcde');
+  });
+
+  // The form's id names it everywhere but a site's code, which needs the
+  // hashid. So both are shown, and either one finds the form.
+  it('takes the form id and shows the hashid beside it', async () => {
+    login(credentialsFile);
+    answer(200, { form });
+
+    await run(get, { form: 'form_2pn3z4prqzza1' });
+
+    expect(requests()).toEqual([
+      {
+        method: 'get',
+        url: 'https://formspree.io/api/v1/forms/form_2pn3z4prqzza1',
+      },
+    ]);
+    expect(output(console.log)).toMatch(/^ {2}Hashid {2,}xyzabcde$/m);
   });
 });
 
@@ -248,7 +287,7 @@ describe('forms create', () => {
     // One note says it was created, over its details, and what's left
     // is in a box. The HTML between them has nothing around it.
     expect(framed.map(({ kind, title }) => `${kind}: ${title}`)).toEqual([
-      'note: Form created: Contact form (xyzabcde)',
+      'note: Form created: Contact form (form_2pn3z4prqzza1)',
       'box: Next steps',
     ]);
     expect(framed.every((drawn) => !drawn.stderr)).toBe(true);
@@ -301,7 +340,7 @@ describe('forms create', () => {
     // Nothing is framed: no note, no box.
     expect(framed).toEqual([]);
     const shown = output(console.log).split('\n');
-    expect(shown[0]).toBe('✔ Form created: Contact form (xyzabcde)');
+    expect(shown[0]).toBe('✔ Form created: Contact form (form_2pn3z4prqzza1)');
     expect(shown).toContain('  Next steps:');
     expect(shown).toContain(`  - ${VERIFY}`);
     expect(output(console.log)).toMatch(
@@ -325,11 +364,11 @@ describe('forms create', () => {
 
       await run(create, { name: 'Contact form' });
 
-      expect(raw()).toContain(`${RED}xyzabcde`);
+      expect(raw()).toContain(`${RED}form_2pn3z4prqzza1`);
       expect(log.banner()).toContain(`${RED}█`);
       // Still the same words.
       expect(output(console.log)).toContain(
-        'Form created: Contact form (xyzabcde)',
+        'Form created: Contact form (form_2pn3z4prqzza1)',
       );
     });
 
@@ -339,7 +378,7 @@ describe('forms create', () => {
 
       await run(list, {});
 
-      expect(output(console.log)).toContain('Contact form (xyzabcde)');
+      expect(output(console.log)).toContain('form_2pn3z4prqzza1');
       expect(raw()).not.toContain(RED);
     });
   });
@@ -681,7 +720,7 @@ describe('forms create, showing how to use the form', () => {
     await run(create, { name: 'Contact form' });
 
     expect(framed.map((drawn) => drawn.title)).toEqual([
-      'Form created: Contact form (xyzabcde)',
+      'Form created: Contact form (form_2pn3z4prqzza1)',
     ]);
   });
 
@@ -946,7 +985,7 @@ describe('forms create, asking', () => {
     expect(spinner.clear).toHaveBeenCalledTimes(1);
     expect(spinner.stop).not.toHaveBeenCalled();
     expect(framed.map(({ kind, title }) => `${kind}: ${title}`)).toEqual([
-      'note: Form created: Contact form (xyzabcde)',
+      'note: Form created: Contact form (form_2pn3z4prqzza1)',
       'box: Next steps',
     ]);
     // The note is joined to the questions, which end under it.
@@ -1330,7 +1369,9 @@ describe('forms update', () => {
         },
       },
     ]);
-    expect(output(console.log)).toContain('Form updated: Renamed (xyzabcde)');
+    expect(output(console.log)).toContain(
+      'Form updated: Renamed (form_2pn3z4prqzza1)',
+    );
   });
 
   it('refuses to send a change that changes nothing', async () => {
@@ -1418,7 +1459,12 @@ describe('forms delete', () => {
   });
 
   describe('with no form named', () => {
-    const other = { ...summary, name: 'Newsletter', hashid: 'mnopqrst' };
+    const other = {
+      ...summary,
+      id: 'form_8kq4m7wvxh3c9',
+      name: 'Newsletter',
+      hashid: 'mnopqrst',
+    };
     const PICKER = {
       kind: 'select',
       message: 'Form to delete',
@@ -1455,18 +1501,19 @@ describe('forms delete', () => {
         PICKER,
         {
           kind: 'confirm',
-          message: 'Delete form Newsletter (mnopqrst) and its submissions?',
+          message:
+            'Delete form Newsletter (form_8kq4m7wvxh3c9) and its submissions?',
         },
       ]);
       expect(requests()).toEqual([
         { method: 'get', url: 'https://formspree.io/api/v1/forms' },
         {
           method: 'delete',
-          url: 'https://formspree.io/api/v1/forms/mnopqrst',
+          url: 'https://formspree.io/api/v1/forms/form_8kq4m7wvxh3c9',
         },
       ]);
       expect(output(console.log)).toContain(
-        'Form deleted: Newsletter (mnopqrst)',
+        'Form deleted: Newsletter (form_8kq4m7wvxh3c9)',
       );
       // One question and a confirmation aren't a form: no banner.
       expect(bannerAt(output(console.error).split('\n'))).toBe(-1);
@@ -1491,7 +1538,7 @@ describe('forms delete', () => {
       expect(asked).toEqual([PICKER]);
       expect(requests()[1]).toEqual({
         method: 'delete',
-        url: 'https://formspree.io/api/v1/forms/xyzabcde',
+        url: 'https://formspree.io/api/v1/forms/form_2pn3z4prqzza1',
       });
     });
 
@@ -1567,7 +1614,7 @@ describe('forms delete', () => {
         next_steps: [
           {
             step: 'list_forms',
-            detail: 'List the forms to find the one to delete, by its hashid.',
+            detail: 'List the forms to find the one to delete, by its id.',
             command: 'formspree forms list --json',
           },
         ],

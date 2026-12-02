@@ -12,7 +12,7 @@ const builder = (yargs: Argv) =>
     .positional('form', {
       type: 'string',
       demandOption: true,
-      describe: "The form's hashid",
+      describe: "The form's id, form_…, or its hashid",
     })
     .option('name', {
       type: 'string',
@@ -46,11 +46,11 @@ export const command: Command<typeof builder> = {
   describe: 'Changes a form. Fields and actions you leave out stay as they are',
   builder: withExamples(builder, [
     [
-      '$0 forms update xyzabcde --webhook https://example.com/hook',
+      '$0 forms update form_2pn3z4prqzza1 --webhook https://example.com/hook',
       'Adds or replaces the webhook, and leaves the rest',
     ],
     [
-      '$0 forms update xyzabcde --from contact.json',
+      '$0 forms update form_2pn3z4prqzza1 --from contact.json',
       "Changes what the file names, like a field's rules",
     ],
   ]),

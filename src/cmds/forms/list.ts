@@ -27,10 +27,18 @@ const handler = v1.run(async (args: Args<typeof builder>) => {
       return;
     }
 
+    const table = v1.columns(
+      ['Name', 'ID', 'Form POST URL', 'Project'],
+      data.forms.map((form) => [
+        forms.title(form),
+        form.id,
+        chalk.cyan(form.url),
+        form.project_id ?? '-',
+      ]),
+    );
+
     console.log('');
-    for (const form of data.forms) {
-      console.log(`  ${forms.line(form)}  ${chalk.gray(form.url)}`);
-    }
+    for (const line of table) console.log(`  ${line}`);
     console.log('');
   });
 });

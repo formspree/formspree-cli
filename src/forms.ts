@@ -27,14 +27,14 @@ export const title = (form: FormSummary): string =>
 
 /** A form on one line, as the lists show it. */
 export const line = (form: FormSummary): string =>
-  `${title(form)} ${chalk.gray(`(${form.hashid})`)}`;
+  `${title(form)} ${chalk.gray(`(${form.id})`)}`;
 
 /**
- * A form that was just created, on one line: as `line`, with its hashid
- * in the Formspree red, since that's what to copy.
+ * A form that was just created, on one line: as `line`, with its id in
+ * the Formspree red, since that's what to copy.
  */
 export const created = (form: FormSummary): string =>
-  `${title(form)} ${chalk.gray('(')}${log.id(form.hashid)}${chalk.gray(')')}`;
+  `${title(form)} ${chalk.gray('(')}${log.id(form.id)}${chalk.gray(')')}`;
 
 const status = (value: FormAction['status']): string => {
   const text = value.replaceAll('_', ' ');
@@ -65,6 +65,7 @@ const details = (form: FormDetail): v1.Pairs => {
 
   return [
     ['Submit to', chalk.cyan(form.submission_url || form.url)],
+    ['Hashid', form.hashid],
     ['Project', form.project_id],
     ['Key', form.key],
     [
@@ -451,7 +452,7 @@ export const pick = (
     options: choices.map((form) => ({
       value: form,
       label: title(form),
-      hint: form.hashid,
+      hint: form.id,
     })),
     maxItems: 10,
   });
