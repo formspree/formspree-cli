@@ -194,3 +194,45 @@ export interface ValidationResult {
   valid: boolean;
   errors: SubmissionError[];
 }
+
+/** One submission to a form. */
+export interface Submission {
+  /** `sub_…` */
+  id: string;
+  /** The form it came to, `form_…`. */
+  form_id: string;
+  created_at: string;
+  /** The values sent, by field name. Left out with `exclude=content`. */
+  fields?: Record<string, unknown>;
+  links: { self: string; form: string };
+}
+
+/** A page of a form's submissions, newest first. */
+export interface SubmissionsResponse {
+  submissions: Submission[];
+  has_more: boolean;
+  /** Sent as `cursor` for the next page. Null on the last one. */
+  next_cursor: string | null;
+  links: { self: string; form: string; next?: string };
+}
+
+export interface SubmissionResponse {
+  submission: Submission;
+}
+
+export type ExportFormat = 'csv' | 'json';
+
+/** A file of a form's submissions, made in the background. */
+export interface SubmissionExport {
+  id: string;
+  /** The form whose submissions it holds, `form_…`. */
+  form_id: string;
+  status: 'pending' | 'completed' | 'error';
+  /** The file, once completed. The link works for an hour. */
+  url: string | null;
+  links: { self: string; form: string };
+}
+
+export interface ExportResponse {
+  export: SubmissionExport;
+}

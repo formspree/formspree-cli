@@ -131,6 +131,29 @@ formspree open docs          # the help site
 
 The command also prints the link. With `--url`, it prints only the link and opens nothing. If no browser is available, the command does the same. This happens over SSH, or when the output of the command is piped.
 
+### Reading submissions
+
+`submissions list` shows the submissions of a form, newest first, in pages of 20:
+
+```bash
+formspree submissions list <form-id>
+formspree submissions list <form-id> --all --json   # every submission, as JSON
+```
+
+In a terminal, the command asks before it shows the next page. Where nobody can answer, it prints the command for the next page, with `--cursor`. Use `--limit` to change the page size, up to 100. Use `--no-content` to list only the IDs and times.
+
+`forms get` asks in a terminal if you want to see the submissions of the form. Give `--submissions` to show them without the question, or `--no-submissions` to skip it. With `--json --submissions`, the first page of submissions goes in the same JSON document as the form.
+
+`submissions get <submission-id>` shows one submission. `submissions delete <submission-id>` deletes one, and asks first. Where nobody can answer, give `--yes`. A submission ID is unique across Formspree, so these two commands do not need the form. If you run `submissions delete` in a terminal without a submission ID, it asks for the form, then lists its newest submissions so that you can pick one. Give `--form` to skip the question about the form.
+
+`submissions export` makes a file of all the submissions of a form, and prints a link to it:
+
+```bash
+formspree submissions export <form-id> --format csv
+```
+
+The command waits until the file is ready. The link works for one hour. To get a new link, run `formspree submissions export --id <export-id>`. This command does not need the form. With `--no-wait`, the command prints the export when it starts, and does not wait.
+
 ### Testing a submission
 
 `forms validate` tests a submission against the rules of a form. It does not send the submission, and it needs no login:

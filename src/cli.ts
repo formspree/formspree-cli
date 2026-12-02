@@ -9,6 +9,7 @@ import { command as login } from './cmds/login.ts';
 import { command as logout } from './cmds/logout.ts';
 import { command as open } from './cmds/open.ts';
 import { command as projects } from './cmds/projects.ts';
+import { command as submissions } from './cmds/submissions.ts';
 import { command as whoami } from './cmds/whoami.ts';
 import * as agent from './agent.ts';
 import * as failure from './failure.ts';
@@ -49,6 +50,7 @@ const cli = yargs(argv)
   .command(logout)
   .command(forms)
   .command(projects)
+  .command(submissions)
   .command(open)
   .command(whoami)
   .demandCommand()
@@ -85,7 +87,7 @@ const cli = yargs(argv)
   });
 
 // The commands that only hold others: `forms <command>` is named `forms`.
-const groups = [forms, projects].map((group) =>
+const groups = [forms, projects, submissions].map((group) =>
   String(group.command).replace(/ .*/, ''),
 );
 
