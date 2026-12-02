@@ -1,0 +1,552 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useTempConfigDir, output, plain, response } from '../helpers/oauth.ts';
+import {
+  login,
+  answer,
+  requests,
+  headers,
+  problem,
+  run,
+  request,
+  type SentRequest,
+} from '../helpers/v1.ts';
+import { CTRL_C, setTTY, unsetTTY, answerPrompts } from '../helpers/clack.ts';
+import type { Submission, SubmissionsResponse } from '../../src/types.ts';
+import { command as list } from '../../src/cmds/submissions/list.ts';
+import { command as get } from '../../src/cmds/submissions/get.ts';
+import { command as del } from '../../src/cmds/submissions/delete.ts';
+import { command as exportFile } from '../../src/cmds/submissions/export.ts';
+import { command as getForm } from '../../src/cmds/forms/get.ts';
+
+vi.mock('axios');
+vi.mock('@clack/prompts', () => import('../helpers/clack.ts'));
+
+const FORM = 'form_2pn3z4prqzza1';
+const API = `https://formspree.io/api/v1/forms/${FORM}`;
+
+// Times are shown in the reader's zone: the tests read them in UTC.
+process.env.TZ = 'UTC';
+
+/** A submission; null for one listed without its fields. */
+const submission = (
+  id: string,
+  fields: Record<string, unknown> | null = {
+    email: 'ada@example.com',
+    message: 'Hello',
+  },
+): Submission => ({
+  id,
+  created_at: '2026-12-02T12:00:00Z',
+  ...(fields ? { fields } : {}),
+  links: { self: `${API}/submissions/${id}`, form: API },
+});
+
+const ada = submission('sub_2pbfeqrs7zzbx', {
+  email: 'ada@example.com',
+  message: 'I would like a quote\nfor the spring order.',
+  extras: { size: 'L', count: 2 },
+});
+const bob = submission('sub_2pbfeqrs7zzby', {
+  email: 'bob@example.com',
+  message: 'Hi',
+});
+
+const pageOf = (
+  submissions: Submission[],
+  next: string | null = null,
+): SubmissionsResponse => ({
+  submissions,
+  has_more: next !== null,
+  next_cursor: next,
+  links: { self: `${API}/submissions`, form: API },
+});
+
+/** Answers the submission list with `pages`, by the cursor asked for. */
+const servePages = (pages: Record<string, SubmissionsResponse>): void => {
+  request.mockImplementation((config: SentRequest) =>
+    response(200, pages[config.params?.cursor ?? 'first']),
+  );
+};
+
+let credentialsFile: string;
+const stdoutTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+
+/** Makes stdout look like a terminal, or piped. */
+const setStdoutTTY = (value: boolean): void => {
+  Object.defineProperty(process.stdout, 'isTTY', {
+    value,
+    configurable: true,
+  });
+};
+
+/** Someone at a terminal, reading stdout and answering on stdin. */
+const attended = (): void => {
+  setTTY(true);
+  setStdoutTTY(true);
+};
+
+beforeEach(() => {
+  credentialsFile = useTempConfigDir();
+  login(credentialsFile);
+  vi.spyOn(console, 'log').mockImplementation(() => {});
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  setStdoutTTY(false);
+  answerPrompts([]);
+  process.exitCode = undefined;
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+  request.mockReset();
+  unsetTTY();
+  if (stdoutTTY) Object.defineProperty(process.stdout, 'isTTY', stdoutTTY);
+  else Reflect.deleteProperty(process.stdout, 'isTTY');
+  process.exitCode = undefined;
+});
+
+describe('submissions list', () => {
+  const defaults = { form: FORM, limit: 20, content: true };
+
+  it('shows each submission in a block of its fields', async () => {
+    answer(200, pageOf([ada, bob]));
+
+    await run(list, defaults);
+
+    expect(requests()).toEqual([
+      {
+        method: 'get',
+        url: `${API}/submissions`,
+        params: { limit: '20' },
+      },
+    ]);
+    const shown = output(console.log);
+    expect(shown).toMatch(/^ {2}sub_2pbfeqrs7zzbx {2}2 Dec 2026, 12:00$/m);
+    expect(shown).toMatch(/^ {2}email {4}ada@example\.com$/m);
+    // A value's own lines stay lines, under the first.
+    expect(shown).toMatch(
+      /^ {2}message {2}I would like a quote\n {11}for the spring order\.$/m,
+    );
+    expect(shown).toMatch(/^ {2}extras {3}\{"size":"L","count":2\}$/m);
+    expect(shown).toContain('sub_2pbfeqrs7zzby');
+    expect(shown).not.toContain('More submissions');
+  });
+
+  it('lists ids and times in a table with --no-content', async () => {
+    answer(200, pageOf([submission('sub_2pbfeqrs7zzbx', null)]));
+
+    await run(list, { ...defaults, content: false });
+
+    expect(requests()[0]?.params).toEqual({ limit: '20', exclude: 'content' });
+    const shown = output(console.log);
+    expect(shown).toMatch(/^ {2}ID {17}Received$/m);
+    expect(shown).toMatch(/^ {2}sub_2pbfeqrs7zzbx {2}2 Dec 2026/m);
+  });
+
+  it('says so when there are none', async () => {
+    answer(200, pageOf([]));
+
+    await run(list, defaults);
+
+    expect(output(console.log)).toContain('No submissions yet');
+  });
+
+  it('prints the command for the next page when nobody is at a terminal', async () => {
+    answer(200, pageOf([ada], 'sub_2pbfeqrs7zzbx'));
+    const { asked } = answerPrompts([]);
+
+    await run(list, { ...defaults, limit: 1, content: false });
+
+    expect(asked).toEqual([]);
+    expect(output(console.log)).toContain(
+      `More submissions: formspree submissions list ${FORM} --limit 1 --no-content --cursor sub_2pbfeqrs7zzbx`,
+    );
+  });
+
+  it('asks before each next page in a terminal', async () => {
+    attended();
+    servePages({
+      first: pageOf([ada], 'sub_2pbfeqrs7zzbx'),
+      sub_2pbfeqrs7zzbx: pageOf([bob], 'sub_2pbfeqrs7zzby'),
+    });
+    const { asked } = answerPrompts([true, false]);
+
+    await run(list, { ...defaults, limit: 1 });
+
+    expect(asked).toEqual([
+      { kind: 'confirm', message: 'Show the next 1?' },
+      { kind: 'confirm', message: 'Show the next 1?' },
+    ]);
+    expect(requests().map((r) => r.params)).toEqual([
+      { limit: '1' },
+      { limit: '1', cursor: 'sub_2pbfeqrs7zzbx' },
+    ]);
+    expect(output(console.log)).toContain('bob@example.com');
+    expect(output(console.log)).not.toContain('More submissions');
+  });
+
+  it('does not ask when stdout is piped, even with someone at the keyboard', async () => {
+    setTTY(true);
+    answer(200, pageOf([ada], 'sub_2pbfeqrs7zzbx'));
+    const { asked } = answerPrompts([]);
+
+    await run(list, defaults);
+
+    expect(asked).toEqual([]);
+    expect(output(console.log)).toContain('--cursor sub_2pbfeqrs7zzbx');
+  });
+
+  it('starts after --cursor', async () => {
+    answer(200, pageOf([]));
+
+    await run(list, { ...defaults, cursor: 'sub_2pbfeqrs7zzbx' });
+
+    expect(requests()[0]?.params).toEqual({
+      limit: '20',
+      cursor: 'sub_2pbfeqrs7zzbx',
+    });
+    expect(output(console.log)).toContain('No more submissions');
+  });
+
+  it('prints the page as the API sent it with --json', async () => {
+    const sent = pageOf([ada], 'sub_2pbfeqrs7zzbx');
+    answer(200, sent);
+
+    await run(list, { ...defaults, json: true });
+
+    expect(JSON.parse(output(console.log))).toEqual(sent);
+  });
+
+  it('follows every page with --all, and prints them together with --json', async () => {
+    attended();
+    servePages({
+      first: pageOf([ada], 'sub_2pbfeqrs7zzbx'),
+      sub_2pbfeqrs7zzbx: pageOf([bob]),
+    });
+    const { asked } = answerPrompts([]);
+
+    await run(list, { ...defaults, all: true, json: true });
+
+    expect(asked).toEqual([]);
+    expect(requests()).toHaveLength(2);
+    expect(JSON.parse(output(console.log))).toEqual({
+      submissions: [ada, bob],
+    });
+  });
+
+  it.each([0, 101, 2.5])(
+    'refuses --limit %s without asking the API',
+    async (limit) => {
+      await run(list, { ...defaults, limit });
+
+      expect(request).not.toHaveBeenCalled();
+      expect(output(console.error)).toContain(
+        '--limit must be a whole number from 1 to 100',
+      );
+      expect(process.exitCode).toBe(2);
+    },
+  );
+
+  it('reports a form that is not there', async () => {
+    answer(404, problem(404, 'Form not found'));
+
+    await run(list, defaults);
+
+    expect(output(console.error)).toContain('Form not found (404)');
+    expect(process.exitCode).toBe(3);
+  });
+});
+
+describe('submissions get', () => {
+  it('shows the submission', async () => {
+    answer(200, { submission: ada });
+
+    await run(get, { form: FORM, submission: ada.id });
+
+    expect(requests()).toEqual([
+      { method: 'get', url: `${API}/submissions/sub_2pbfeqrs7zzbx` },
+    ]);
+    expect(output(console.log)).toMatch(/^ {2}email {4}ada@example\.com$/m);
+  });
+
+  it('prints it as JSON with --json', async () => {
+    answer(200, { submission: ada });
+
+    await run(get, { form: FORM, submission: ada.id, json: true });
+
+    expect(JSON.parse(output(console.log))).toEqual({ submission: ada });
+  });
+});
+
+describe('submissions delete', () => {
+  it('deletes with --yes', async () => {
+    answer(204, '');
+
+    await run(del, { form: FORM, submission: ada.id, yes: true });
+
+    expect(requests()).toEqual([
+      { method: 'delete', url: `${API}/submissions/sub_2pbfeqrs7zzbx` },
+    ]);
+    expect(output(console.log)).toContain(
+      'Submission deleted: sub_2pbfeqrs7zzbx',
+    );
+  });
+
+  it('refuses without --yes when nobody can confirm', async () => {
+    setTTY(false);
+
+    await run(del, { form: FORM, submission: ada.id });
+
+    expect(request).not.toHaveBeenCalled();
+    expect(output(console.error)).toContain('--yes');
+    expect(process.exitCode).toBe(2);
+  });
+
+  it.each([
+    ['answered no', [false]],
+    ['left at its default', []],
+  ])('deletes nothing when the prompt is %s', async (_case, answers) => {
+    setTTY(true);
+    const { asked } = answerPrompts(answers);
+
+    await run(del, { form: FORM, submission: ada.id });
+
+    expect(asked).toEqual([
+      { kind: 'confirm', message: 'Delete submission sub_2pbfeqrs7zzbx?' },
+    ]);
+    expect(request).not.toHaveBeenCalled();
+    expect(output(console.log)).toContain('Nothing deleted');
+  });
+
+  describe('with no submission named', () => {
+    beforeEach(() => {
+      setTTY(true);
+      request.mockImplementation((config: SentRequest) =>
+        config.method === 'delete'
+          ? response(204, '')
+          : response(200, pageOf([ada, bob])),
+      );
+    });
+
+    it('lists the newest to pick from, then asks before deleting', async () => {
+      const { asked } = answerPrompts(['', true]);
+
+      await run(del, { form: FORM });
+
+      expect(asked[0]?.kind).toBe('select');
+      expect(asked[0]?.message).toBe('Submission to delete');
+      expect(asked[0]?.options?.map(plain)).toEqual([
+        expect.stringMatching(/^2 Dec 2026, 12:00 {2}ada@example\.com$/),
+        expect.stringMatching(/^2 Dec 2026, 12:00 {2}bob@example\.com$/),
+      ]);
+      expect(requests()).toEqual([
+        { method: 'get', url: `${API}/submissions`, params: { limit: '20' } },
+        { method: 'delete', url: `${API}/submissions/sub_2pbfeqrs7zzbx` },
+      ]);
+    });
+
+    it('deletes nothing when the picker is abandoned', async () => {
+      answerPrompts([CTRL_C]);
+
+      await run(del, { form: FORM });
+
+      expect(requests().map((r) => r.method)).toEqual(['get']);
+      expect(process.exitCode).toBe(130);
+    });
+
+    it('asks for the id with --json', async () => {
+      await run(del, { form: FORM, json: true });
+
+      expect(request).not.toHaveBeenCalled();
+      const failure = JSON.parse(output(console.log));
+      expect(failure.error.code).toBe('MISSING_ARGUMENT');
+      expect(failure.next_steps[0].command).toBe(
+        `formspree submissions list ${FORM} --json`,
+      );
+      expect(process.exitCode).toBe(2);
+    });
+  });
+});
+
+describe('submissions export', () => {
+  const EXPORT_ID = 'xyzabcde_0123456789abcdef0123456789abcdef';
+  const exported = (
+    status: 'pending' | 'completed' | 'error',
+    url: string | null = null,
+  ) => ({
+    export: {
+      id: EXPORT_ID,
+      status,
+      url,
+      links: { form: API, self: `${API}/submissions/export/${EXPORT_ID}` },
+    },
+  });
+  const FILE = 'https://files.example/export.csv';
+  const defaults = { form: FORM, format: 'json' as const, wait: true };
+
+  /** Answers the start, then each check in turn. */
+  const serve = (...checks: ReturnType<typeof exported>[]): void => {
+    request.mockImplementation((config: SentRequest) =>
+      response(
+        200,
+        config.method === 'post' ? exported('pending') : checks.shift(),
+      ),
+    );
+  };
+
+  /** Runs the command with the waits between checks skipped. */
+  const runWaiting = async (args: Record<string, unknown>): Promise<void> => {
+    vi.useFakeTimers();
+    const done = run(exportFile, args);
+    await vi.runAllTimersAsync();
+    await done;
+  };
+
+  it('starts the export, waits for the file, then prints its link', async () => {
+    serve(exported('pending'), exported('completed', FILE));
+
+    await runWaiting({ ...defaults, format: 'csv', idempotencyKey: 'k1' });
+
+    expect(requests()).toEqual([
+      {
+        method: 'post',
+        url: `${API}/submissions/export`,
+        data: { format: 'csv' },
+      },
+      { method: 'get', url: `${API}/submissions/export/${EXPORT_ID}` },
+      { method: 'get', url: `${API}/submissions/export/${EXPORT_ID}` },
+    ]);
+    expect(headers(0)['Idempotency-Key']).toBe('k1');
+    const shown = output(console.log);
+    expect(shown).toContain('Export ready');
+    expect(shown).toContain(FILE);
+    expect(shown).toContain(
+      `formspree submissions export ${FORM} --id ${EXPORT_ID}`,
+    );
+  });
+
+  it('prints the export as it starts with --no-wait', async () => {
+    serve();
+
+    await run(exportFile, { ...defaults, wait: false, json: true });
+
+    expect(requests()).toHaveLength(1);
+    expect(JSON.parse(output(console.log))).toEqual(exported('pending'));
+  });
+
+  it('checks on an export with --id', async () => {
+    answer(200, exported('completed', FILE));
+
+    await run(exportFile, { ...defaults, id: EXPORT_ID, json: true });
+
+    expect(requests()).toEqual([
+      { method: 'get', url: `${API}/submissions/export/${EXPORT_ID}` },
+    ]);
+    expect(JSON.parse(output(console.log))).toEqual(
+      exported('completed', FILE),
+    );
+  });
+
+  it('fails when the export does', async () => {
+    serve(exported('error'));
+
+    await runWaiting(defaults);
+
+    expect(output(console.error)).toContain('The export failed');
+    expect(process.exitCode).toBe(1);
+  });
+
+  it('reports a check that fails, and stops asking', async () => {
+    request.mockImplementation((config: SentRequest) =>
+      config.method === 'post'
+        ? response(200, exported('pending'))
+        : response(500, problem(500, 'Something broke')),
+    );
+
+    await runWaiting(defaults);
+
+    expect(requests()).toHaveLength(2);
+    expect(output(console.error)).toContain('Something broke (500)');
+    expect(process.exitCode).toBe(1);
+  });
+});
+
+describe('forms get, then its submissions', () => {
+  const form = {
+    id: FORM,
+    name: 'Contact form',
+    project_id: null,
+    hashid: 'xyzabcde',
+    url: 'https://formspree.io/f/xyzabcde',
+    key: null,
+  };
+
+  // The form by whichever id was typed; its submissions by its form_ id.
+  beforeEach(() => {
+    request.mockImplementation((config: SentRequest) =>
+      config.url.endsWith('/submissions')
+        ? response(200, pageOf([ada]))
+        : response(200, { form }),
+    );
+  });
+
+  it('asks in a terminal, and lists them when answered yes', async () => {
+    attended();
+    const { asked } = answerPrompts(['']);
+
+    await run(getForm, { form: 'xyzabcde' });
+
+    expect(asked).toEqual([
+      { kind: 'confirm', message: "Show this form's submissions?" },
+    ]);
+    expect(requests()).toEqual([
+      { method: 'get', url: 'https://formspree.io/api/v1/forms/xyzabcde' },
+      { method: 'get', url: `${API}/submissions`, params: { limit: '20' } },
+    ]);
+    expect(output(console.log)).toContain('ada@example.com');
+  });
+
+  it('lists nothing when answered no', async () => {
+    attended();
+    answerPrompts([false]);
+
+    await run(getForm, { form: FORM });
+
+    expect(requests()).toHaveLength(1);
+    expect(output(console.log)).toContain('Contact form (form_2pn3z4prqzza1)');
+  });
+
+  it.each([
+    ['stdout is piped', () => setTTY(true), {}],
+    ['nobody is at a terminal', () => setTTY(false), {}],
+    ['--no-submissions is given', attended, { submissions: false }],
+    ['--json is given', attended, { json: true }],
+  ])('does not ask when %s', async (_case, setUp, args) => {
+    setUp();
+    const { asked } = answerPrompts([]);
+
+    await run(getForm, { form: FORM, ...args });
+
+    expect(asked).toEqual([]);
+    expect(requests()).toHaveLength(1);
+  });
+
+  it('lists them without asking with --submissions', async () => {
+    const { asked } = answerPrompts([]);
+
+    await run(getForm, { form: FORM, submissions: true });
+
+    expect(asked).toEqual([]);
+    expect(output(console.log)).toContain('ada@example.com');
+  });
+
+  it('puts them beside the form in one JSON document', async () => {
+    await run(getForm, { form: FORM, submissions: true, json: true });
+
+    expect(JSON.parse(output(console.log))).toEqual({
+      form,
+      submissions: pageOf([ada]),
+    });
+  });
+});

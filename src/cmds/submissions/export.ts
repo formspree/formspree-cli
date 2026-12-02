@@ -1,0 +1,140 @@
+import chalk from 'chalk';
+import type { Argv } from 'yargs';
+import type { Args, Command } from '../../command.ts';
+import { withExamples } from '../../command.ts';
+import * as log from '../../log.ts';
+import * as spinner from '../../spinner.ts';
+import type { ExportResponse, SubmissionExport } from '../../types.ts';
+import * as v1 from '../../v1.ts';
+
+/** How often to ask whether the file is made, and for how long. */
+export const POLL_INTERVAL = 2000;
+export const POLL_ATTEMPTS = 150;
+
+const builder = (yargs: Argv) =>
+  v1
+    .idempotencyOption(v1.options(yargs))
+    .positional('form', {
+      type: 'string',
+      demandOption: true,
+      describe: "The form's id, form_…, or its hashid",
+    })
+    .option('format', {
+      choices: ['json', 'csv'] as const,
+      default: 'json' as const,
+      describe: 'The file to make',
+    })
+    .option('id', {
+      type: 'string',
+      describe: 'Check on an export that was started before, by its id',
+    })
+    .option('wait', {
+      type: 'boolean',
+      default: true,
+      describe:
+        'Wait until the file is made. --no-wait prints the export as it starts',
+    });
+
+type ExportArgs = Args<typeof builder>;
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+const path = (form: string, id?: string): string =>
+  `/api/v1/forms/${v1.segment(form)}/submissions/export${
+    id ? `/${v1.segment(id)}` : ''
+  }`;
+
+/** The command that checks on an export. */
+const checkCommand = (form: string, id: string): string =>
+  `formspree submissions export ${form} --id ${id}`;
+
+/**
+ * Asks after the export until it's no longer pending, or until it has
+ * been asked about POLL_ATTEMPTS times. Resolves with null when a request
+ * fails, which has been reported by then.
+ */
+const finish = async (
+  args: ExportArgs,
+  started: SubmissionExport,
+): Promise<SubmissionExport | null> => {
+  const waiting = spinner.start('Exporting the submissions');
+  let current = started;
+
+  for (let i = 0; i < POLL_ATTEMPTS && current.status === 'pending'; i++) {
+    await sleep(POLL_INTERVAL);
+    const response = await v1.call<ExportResponse>(
+      args,
+      { method: 'get', path: path(args.form, current.id) },
+      { settled: (answered) => answered || waiting.clear() },
+    );
+    if (!response) return null;
+    current = response.data.export;
+  }
+
+  waiting.clear();
+  return current;
+};
+
+const report = (args: ExportArgs, done: SubmissionExport): void => {
+  if (done.status === 'error') process.exitCode = 1;
+  if (args.json) {
+    console.log(JSON.stringify({ export: done }, null, 2));
+    return;
+  }
+
+  const again = checkCommand(args.form, done.id);
+  if (done.status === 'completed' && done.url) {
+    log.success('Export ready');
+    console.log(`  ${chalk.cyan(done.url)}`);
+    log.meta(`The link works for an hour. For a new one: ${again}`);
+  } else if (done.status === 'error') {
+    log.error('The export failed');
+  } else {
+    log.meta(`The export is still being made. Check on it: ${again}`);
+  }
+};
+
+const handler = v1.run(async (args: ExportArgs) => {
+  const response = args.id
+    ? await v1.call<ExportResponse>(args, {
+        method: 'get',
+        path: path(args.form, args.id),
+      })
+    : await v1.call<ExportResponse>(args, {
+        method: 'post',
+        path: path(args.form),
+        data: { format: args.format },
+        headers: v1.idempotencyHeaders(args),
+      });
+  if (!response) return;
+
+  const started = response.data.export;
+  const done =
+    args.wait && started.status === 'pending'
+      ? await finish(args, started)
+      : started;
+  if (!done) return;
+
+  report(args, done);
+});
+
+export const command: Command<typeof builder> = {
+  command: 'export <form>',
+  describe: "Makes a file of a form's submissions and prints its link",
+  builder: withExamples(builder, [
+    [
+      '$0 submissions export form_2pn3z4prqzza1 --format csv',
+      'Waits for a CSV file, then prints its link',
+    ],
+    [
+      '$0 submissions export form_2pn3z4prqzza1 --no-wait --json',
+      'Starts the export and prints its id',
+    ],
+    [
+      '$0 submissions export form_2pn3z4prqzza1 --id <export-id>',
+      'Checks on an export, or gets a new link to its file',
+    ],
+  ]),
+  handler,
+};

@@ -90,7 +90,7 @@ it('shows the banner over the help a bare `formspree` gets', () => {
   expect(bare.join('\n')).toContain('formspree login');
 });
 
-it.each(['forms', 'projects'])(
+it.each(['forms', 'projects', 'submissions'])(
   'shows the banner over the help `formspree %s` gets on its own',
   (group) => {
     const help = cli([group]);

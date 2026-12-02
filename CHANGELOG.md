@@ -5,7 +5,7 @@
 - Add `login` (OAuth device flow), `logout` and `whoami` commands.
 - Require Node 24 or later.
 - Rewrite the CLI in TypeScript and publish it as ES modules, with every dependency on its current version.
-- Show the Formspree banner at the top of `formspree login`, of the help (asked for with `--help`, `-h` or `help`, or shown for `formspree`, `formspree forms` or `formspree projects` on their own), and of the questions `projects create` and `forms create` ask.
+- Show the Formspree banner at the top of `formspree login`, of the help (asked for with `--help`, `-h` or `help`, or shown for `formspree`, `formspree forms`, `formspree projects` or `formspree submissions` on their own), and of the questions `projects create` and `forms create` ask.
 - Accept an account API key with `--key` or `FORMSPREE_API_KEY` in place of a login, for CI.
 - Add `projects list`, `get`, `create` and `rename`.
 - Add `forms list`, `get`, `create`, `update`, `delete` and `validate`.
@@ -31,6 +31,8 @@
 - A mistyped option, an unknown command or a missing argument gets a few lines saying what's wrong and what was probably meant ("Did you mean --email?"), where it got the command's whole help.
 - Print plain text when the output is piped: no banner, version line or borders, with the note about the server on stderr. `FORCE_COLOR=1` keeps the terminal's look.
 - Check for updates in the background, at most once a day and only in a terminal, instead of before every command.
+- Add `submissions list`, `get`, `delete` and `export`. In a terminal, `list` shows a page at a time and asks before the next one.
+- `forms get` asks, in a terminal, whether to show the submissions of the form. `--submissions` shows them without asking, and `--no-submissions` does not ask.
 
 ## 0.9.0
 

@@ -47,6 +47,14 @@ export interface Prompts {
 /** Whether someone is at a terminal to answer questions. */
 export const interactive = (): boolean => Boolean(process.stdin.isTTY);
 
+/**
+ * Whether someone is at a terminal to answer a question and to read what
+ * it brings. For a question that only offers more output: with stdout
+ * piped to a file, nobody would see the question's point.
+ */
+export const attended = (): boolean =>
+  interactive() && Boolean(process.stdout.isTTY);
+
 const drawn = { output: process.stderr };
 
 const answered = <T>(value: T | symbol): T => {
