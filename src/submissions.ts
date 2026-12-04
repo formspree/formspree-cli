@@ -25,36 +25,22 @@ export const when = (createdAt: string): string => {
 };
 
 const TIME =
-  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+  /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:\d{2})?)?$/;
 
 /**
- * Reads a date or a time typed for `flag`. A date is midnight, and a time
- * with no Z or offset is, in both cases in the reader's time zone, as
- * `when` shows it. Anything else is refused.
+ * Reads a date or a time typed for `flag`. A date is its midnight. With
+ * no Z or offset it is in the reader's time zone, as `when` shows times.
+ * Anything else is refused, and so is a day that no month has.
  */
 export const parseTime = (flag: string, text: string): Date => {
-  const match = TIME.exec(text);
-  const [, y, mo, d, h = '0', mi = '0', s = '0', fraction = '', zone] =
-    match ?? [];
-  const [year, month, day, hour, minute, second] = [y, mo, d, h, mi, s].map(
-    Number,
-  ) as [number, number, number, number, number, number];
-  const ms = Number(fraction.slice(0, 3).padEnd(3, '0'));
-  const date = match
-    ? zone
-      ? new Date(
-          `${y}-${mo}-${d}T${h.padStart(2, '0')}:${mi.padStart(2, '0')}:${s.padStart(2, '0')}.${String(ms).padStart(3, '0')}${zone}`,
-        )
-      : new Date(year, month - 1, day, hour, minute, second, ms)
-    : new Date(NaN);
-  const real = new Date(Date.UTC(year, month - 1, day));
-  const exists =
-    real.getUTCMonth() === month - 1 &&
-    real.getUTCDate() === day &&
-    hour < 24 &&
-    minute < 60 &&
-    second < 60;
-  if (!match || !exists || Number.isNaN(date.getTime())) {
+  const [, day, time = '00:00', zone = ''] = TIME.exec(text) ?? [];
+  const date = new Date(`${day}T${time}${zone}`);
+  // Date turns 2026-02-30 into 2 March.
+  const real =
+    day !== undefined &&
+    !Number.isNaN(date.getTime()) &&
+    new Date(`${day}T00:00Z`).toISOString().startsWith(day);
+  if (!real) {
     throw new v1.UsageError(
       `${flag} must be a date or a time, like 2026-12-01 or 2026-12-01T09:00:00Z`,
       { code: 'INVALID_INPUT' },

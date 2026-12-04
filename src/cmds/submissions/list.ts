@@ -43,19 +43,21 @@ const builder = (yargs: Argv) =>
 
 const handler = v1.run(async (args: Args<typeof builder>) => {
   submissions.checkLimit(args.limit);
-  if (args.cursor && (args.after || args.before)) {
+  if (args.cursor && (args.after ?? args.before) !== undefined) {
     throw new v1.UsageError(
       '--cursor keeps the dates of its first page. Leave out --after and --before, or start again without --cursor',
       { code: 'INVALID_INPUT' },
     );
   }
-  const after = args.after && submissions.parseTime('--after', args.after);
-  const before = args.before && submissions.parseTime('--before', args.before);
+  const time = (flag: string, text: string | undefined) =>
+    text === undefined ? undefined : submissions.parseTime(flag, text);
+  const after = time('--after', args.after);
+  const before = time('--before', args.before);
   await submissions.list(args, args.form, {
     limit: args.limit,
     cursor: args.cursor,
-    after: after || undefined,
-    before: before || undefined,
+    after,
+    before,
     content: args.content,
     all: args.all,
   });
