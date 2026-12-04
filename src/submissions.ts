@@ -24,6 +24,45 @@ export const when = (createdAt: string): string => {
   });
 };
 
+const TIME =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(Z|[+-]\d{2}:\d{2})?)?$/;
+
+/**
+ * Reads a date or a time typed for `flag`. A date is midnight, and a time
+ * with no Z or offset is, in both cases in the reader's time zone, as
+ * `when` shows it. Anything else is refused.
+ */
+export const parseTime = (flag: string, text: string): Date => {
+  const match = TIME.exec(text);
+  const [, y, mo, d, h = '0', mi = '0', s = '0', fraction = '', zone] =
+    match ?? [];
+  const [year, month, day, hour, minute, second] = [y, mo, d, h, mi, s].map(
+    Number,
+  ) as [number, number, number, number, number, number];
+  const ms = Number(fraction.slice(0, 3).padEnd(3, '0'));
+  const date = match
+    ? zone
+      ? new Date(
+          `${y}-${mo}-${d}T${h.padStart(2, '0')}:${mi.padStart(2, '0')}:${s.padStart(2, '0')}.${String(ms).padStart(3, '0')}${zone}`,
+        )
+      : new Date(year, month - 1, day, hour, minute, second, ms)
+    : new Date(NaN);
+  const real = new Date(Date.UTC(year, month - 1, day));
+  const exists =
+    real.getUTCMonth() === month - 1 &&
+    real.getUTCDate() === day &&
+    hour < 24 &&
+    minute < 60 &&
+    second < 60;
+  if (!match || !exists || Number.isNaN(date.getTime())) {
+    throw new v1.UsageError(
+      `${flag} must be a date or a time, like 2026-12-01 or 2026-12-01T09:00:00Z`,
+      { code: 'INVALID_INPUT' },
+    );
+  }
+  return date;
+};
+
 /** A field's value as lines: text keeps its own, anything else is JSON. */
 const lines = (value: unknown): string[] => {
   if (typeof value === 'string') {
@@ -80,13 +119,17 @@ export interface PageOptions {
   cursor?: string | undefined;
   /** False leaves out each submission's fields. */
   content: boolean;
+  /** Only submissions from this time on. */
+  after?: Date | undefined;
+  /** Only submissions before this time, not at it. */
+  before?: Date | undefined;
 }
 
 /** Asks for one page of a form's submissions. */
 export const page = (
   args: v1.CommonArgs,
   form: string,
-  { limit, cursor, content }: PageOptions,
+  { limit, cursor, content, after, before }: PageOptions,
 ) =>
   v1.call<SubmissionsResponse>(args, {
     method: 'get',
@@ -96,6 +139,8 @@ export const page = (
       limit: String(limit),
       ...(cursor ? { cursor } : {}),
       ...(content ? {} : { exclude: 'content' }),
+      ...(after ? { created_after: after.toISOString() } : {}),
+      ...(before ? { created_before: before.toISOString() } : {}),
     },
   });
 
@@ -108,6 +153,15 @@ export const checkLimit = (limit: number): void => {
     );
   }
 };
+
+/** The date window in the reader's time zone, like `since … and before …`. */
+const windowText = ({ after, before }: PageOptions): string =>
+  [
+    after && `since ${when(after.toISOString())}`,
+    before && `before ${when(before.toISOString())}`,
+  ]
+    .filter(Boolean)
+    .join(' and ');
 
 /** The command that lists the page after `cursor`, with the same options. */
 const nextCommand = (
@@ -148,9 +202,27 @@ export const list = async (
       }
       gathered.push(...data.submissions);
     } else if (first && !data.submissions.length) {
-      log.meta(cursor ? 'No more submissions' : 'No submissions yet');
+      const window = windowText(options);
+      log.meta(
+        cursor
+          ? 'No more submissions'
+          : window
+            ? `No submissions ${window}`
+            : 'No submissions yet',
+      );
       return;
     } else {
+      if (first) {
+        const count = data.total_count;
+        log.meta(
+          [
+            `${count} ${count === 1 ? 'submission' : 'submissions'}`,
+            windowText(options),
+          ]
+            .filter(Boolean)
+            .join(' '),
+        );
+      }
       showPage(data.submissions);
     }
 

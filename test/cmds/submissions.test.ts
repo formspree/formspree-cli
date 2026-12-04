@@ -68,8 +68,10 @@ const forms = [
 const pageOf = (
   submissions: Submission[],
   next: string | null = null,
+  total: number = submissions.length,
 ): SubmissionsResponse => ({
   submissions,
+  total_count: total,
   has_more: next !== null,
   next_cursor: next,
   links: { self: `${API}/submissions?form_id=${FORM}`, form: FORM_URL },
@@ -171,22 +173,22 @@ describe('submissions list', () => {
   });
 
   it('prints the command for the next page when nobody is at a terminal', async () => {
-    answer(200, pageOf([ada], 'sub_2pbfeqrs7zzbx'));
+    answer(200, pageOf([ada], '3HQgJcTp1RX.5'));
     const { asked } = answerPrompts([]);
 
     await run(list, { ...defaults, limit: 1, content: false });
 
     expect(asked).toEqual([]);
     expect(output(console.log)).toContain(
-      `More submissions: formspree submissions list ${FORM} --limit 1 --no-content --cursor sub_2pbfeqrs7zzbx`,
+      `More submissions: formspree submissions list ${FORM} --limit 1 --no-content --cursor 3HQgJcTp1RX.5`,
     );
   });
 
   it('asks before each next page in a terminal', async () => {
     attended();
     servePages({
-      first: pageOf([ada], 'sub_2pbfeqrs7zzbx'),
-      sub_2pbfeqrs7zzbx: pageOf([bob], 'sub_2pbfeqrs7zzby'),
+      first: pageOf([ada], '3HQgJcTp1RX.5'),
+      '3HQgJcTp1RX.5': pageOf([bob], '3HQgJcTp1RX.10'),
     });
     const { asked } = answerPrompts([true, false]);
 
@@ -198,7 +200,7 @@ describe('submissions list', () => {
     ]);
     expect(requests().map((r) => r.params)).toEqual([
       { form_id: FORM, limit: '1' },
-      { form_id: FORM, limit: '1', cursor: 'sub_2pbfeqrs7zzbx' },
+      { form_id: FORM, limit: '1', cursor: '3HQgJcTp1RX.5' },
     ]);
     expect(output(console.log)).toContain('bob@example.com');
     expect(output(console.log)).not.toContain('More submissions');
@@ -206,30 +208,30 @@ describe('submissions list', () => {
 
   it('does not ask when stdout is piped, even with someone at the keyboard', async () => {
     setTTY(true);
-    answer(200, pageOf([ada], 'sub_2pbfeqrs7zzbx'));
+    answer(200, pageOf([ada], '3HQgJcTp1RX.5'));
     const { asked } = answerPrompts([]);
 
     await run(list, defaults);
 
     expect(asked).toEqual([]);
-    expect(output(console.log)).toContain('--cursor sub_2pbfeqrs7zzbx');
+    expect(output(console.log)).toContain('--cursor 3HQgJcTp1RX.5');
   });
 
   it('starts after --cursor', async () => {
     answer(200, pageOf([]));
 
-    await run(list, { ...defaults, cursor: 'sub_2pbfeqrs7zzbx' });
+    await run(list, { ...defaults, cursor: '3HQgJcTp1RX.5' });
 
     expect(requests()[0]?.params).toEqual({
       form_id: FORM,
       limit: '20',
-      cursor: 'sub_2pbfeqrs7zzbx',
+      cursor: '3HQgJcTp1RX.5',
     });
     expect(output(console.log)).toContain('No more submissions');
   });
 
   it('prints the page as the API sent it with --json', async () => {
-    const sent = pageOf([ada], 'sub_2pbfeqrs7zzbx');
+    const sent = pageOf([ada], '3HQgJcTp1RX.5');
     answer(200, sent);
 
     await run(list, { ...defaults, json: true });
@@ -240,8 +242,8 @@ describe('submissions list', () => {
   it('follows every page with --all, and prints them together with --json', async () => {
     attended();
     servePages({
-      first: pageOf([ada], 'sub_2pbfeqrs7zzbx'),
-      sub_2pbfeqrs7zzbx: pageOf([bob]),
+      first: pageOf([ada], '3HQgJcTp1RX.5'),
+      '3HQgJcTp1RX.5': pageOf([bob]),
     });
     const { asked } = answerPrompts([]);
 
@@ -266,6 +268,176 @@ describe('submissions list', () => {
       expect(process.exitCode).toBe(2);
     },
   );
+
+  describe('in a date window', () => {
+    const week = {
+      after: '2026-12-01',
+      before: '2026-12-08',
+    };
+
+    it('sends --after and --before as ISO times', async () => {
+      answer(200, pageOf([]));
+
+      await run(list, { ...defaults, ...week });
+
+      expect(requests()[0]?.params).toEqual({
+        form_id: FORM,
+        limit: '20',
+        created_after: '2026-12-01T00:00:00.000Z',
+        created_before: '2026-12-08T00:00:00.000Z',
+      });
+    });
+
+    it('sends only the side that was given', async () => {
+      answer(200, pageOf([]));
+
+      await run(list, { ...defaults, before: '2026-12-08T09:30' });
+
+      expect(requests()[0]?.params).toEqual({
+        form_id: FORM,
+        limit: '20',
+        created_before: '2026-12-08T09:30:00.000Z',
+      });
+    });
+
+    it("reads a time with no offset in the reader's zone", async () => {
+      const zone = process.env.TZ;
+      process.env.TZ = 'America/New_York';
+      try {
+        answer(200, pageOf([]));
+
+        await run(list, { ...defaults, ...week, before: '2026-12-08 09:00' });
+
+        expect(requests()[0]?.params).toMatchObject({
+          created_after: '2026-12-01T05:00:00.000Z',
+          created_before: '2026-12-08T14:00:00.000Z',
+        });
+        expect(output(console.log)).toContain(
+          'No submissions since 1 Dec 2026, 00:00 and before 8 Dec 2026, 09:00',
+        );
+      } finally {
+        process.env.TZ = zone;
+      }
+    });
+
+    it('reads Z and an offset as the same instant', async () => {
+      answer(200, pageOf([]));
+      await run(list, { ...defaults, after: '2026-12-01T09:00:00Z' });
+      answer(200, pageOf([]));
+      await run(list, { ...defaults, after: '2026-12-01T10:00:00+01:00' });
+
+      const [z, offset] = requests().map((r) => r.params?.created_after);
+      expect(z).toBe('2026-12-01T09:00:00.000Z');
+      expect(offset).toBe(z);
+    });
+
+    it.each([
+      ['--after', { after: 'yesterday' }],
+      ['--before', { before: '2026-13-40' }],
+      ['--after', { after: '12/01/2026' }],
+      ['--before', { before: '2026-02-30' }],
+    ])('refuses a bad %s without asking the API', async (flag, bad) => {
+      await run(list, { ...defaults, ...bad });
+
+      expect(request).not.toHaveBeenCalled();
+      expect(output(console.error)).toContain(
+        `${flag} must be a date or a time, like 2026-12-01 or 2026-12-01T09:00:00Z`,
+      );
+      expect(process.exitCode).toBe(2);
+    });
+
+    it.each([{ after: '2026-12-01' }, { before: '2026-12-08' }])(
+      'refuses --cursor with %o without asking the API',
+      async (window) => {
+        await run(list, { ...defaults, cursor: '3HQgJcTp1RX.5', ...window });
+
+        expect(request).not.toHaveBeenCalled();
+        expect(output(console.error)).toContain(
+          '--cursor keeps the dates of its first page. Leave out --after and --before, or start again without --cursor',
+        );
+        expect(process.exitCode).toBe(2);
+      },
+    );
+
+    it('says how many there are, and the window', async () => {
+      answer(200, pageOf([ada], null, 12));
+
+      await run(list, { ...defaults, ...week });
+
+      expect(output(console.log)).toContain(
+        '12 submissions since 1 Dec 2026, 00:00 and before 8 Dec 2026, 00:00',
+      );
+    });
+
+    it('says only the part of the window that was given', async () => {
+      answer(200, pageOf([ada], null, 3));
+
+      await run(list, { ...defaults, after: '2026-12-01' });
+
+      expect(output(console.log)).toContain('3 submissions since 1 Dec 2026');
+      expect(output(console.log)).not.toContain('before');
+    });
+
+    it('says so when the window is empty', async () => {
+      answer(200, pageOf([], null, 0));
+
+      await run(list, { ...defaults, ...week });
+
+      expect(output(console.log)).toContain(
+        'No submissions since 1 Dec 2026, 00:00 and before 8 Dec 2026, 00:00',
+      );
+    });
+
+    it('prints a next-page command with the cursor and no dates', async () => {
+      answer(200, pageOf([ada], '3HQgJcTp1RX.5.8dZwUuOwE', 2));
+
+      await run(list, { ...defaults, ...week });
+
+      const shown = output(console.log);
+      expect(shown).toContain(
+        `More submissions: formspree submissions list ${FORM} --cursor 3HQgJcTp1RX.5.8dZwUuOwE`,
+      );
+      expect(shown).not.toContain('--after');
+      expect(shown).not.toContain('--before');
+    });
+
+    it('prints the page as sent, with no count line, for --json', async () => {
+      const sent = pageOf([ada], null, 12);
+      answer(200, sent);
+
+      await run(list, { ...defaults, ...week, json: true });
+
+      expect(output(console.log)).not.toContain('submissions since');
+      expect(JSON.parse(output(console.log))).toEqual(sent);
+    });
+  });
+
+  it('counts the submissions before the first page', async () => {
+    answer(200, pageOf([ada, bob], null, 134));
+
+    await run(list, defaults);
+
+    expect(output(console.log)).toMatch(/^> 134 submissions$/m);
+  });
+
+  it('counts one submission in the singular', async () => {
+    answer(200, pageOf([ada]));
+
+    await run(list, defaults);
+
+    expect(output(console.log)).toMatch(/^> 1 submission$/m);
+  });
+
+  it('counts only before the first page', async () => {
+    servePages({
+      first: pageOf([ada], '3HQgJcTp1RX.5', 2),
+      '3HQgJcTp1RX.5': pageOf([bob], null, 2),
+    });
+
+    await run(list, { ...defaults, limit: 1, all: true });
+
+    expect(output(console.log).match(/2 submissions/g)).toHaveLength(1);
+  });
 
   it('reports a form that is not there', async () => {
     answer(404, problem(404, 'Form not found'));
@@ -590,6 +762,7 @@ describe('forms get, then its submissions', () => {
         params: { form_id: FORM, limit: '20' },
       },
     ]);
+    expect(output(console.log)).toMatch(/^> 1 submission$/m);
     expect(output(console.log)).toContain('ada@example.com');
   });
 

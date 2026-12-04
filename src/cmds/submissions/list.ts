@@ -19,7 +19,17 @@ const builder = (yargs: Argv) =>
     })
     .option('cursor', {
       type: 'string',
-      describe: 'Start after this page: the next_cursor of the page before',
+      describe:
+        'Start after this page: the next_cursor of the page before. It keeps the dates of its first page',
+    })
+    .option('after', {
+      type: 'string',
+      describe:
+        'Only submissions from this time on, like 2026-12-01 or 2026-12-01T09:00. Your time zone, unless it ends in Z or an offset',
+    })
+    .option('before', {
+      type: 'string',
+      describe: 'Only submissions before this time, not at it',
     })
     .option('all', {
       type: 'boolean',
@@ -33,9 +43,19 @@ const builder = (yargs: Argv) =>
 
 const handler = v1.run(async (args: Args<typeof builder>) => {
   submissions.checkLimit(args.limit);
+  if (args.cursor && (args.after || args.before)) {
+    throw new v1.UsageError(
+      '--cursor keeps the dates of its first page. Leave out --after and --before, or start again without --cursor',
+      { code: 'INVALID_INPUT' },
+    );
+  }
+  const after = args.after && submissions.parseTime('--after', args.after);
+  const before = args.before && submissions.parseTime('--before', args.before);
   await submissions.list(args, args.form, {
     limit: args.limit,
     cursor: args.cursor,
+    after: after || undefined,
+    before: before || undefined,
     content: args.content,
     all: args.all,
   });
@@ -54,8 +74,12 @@ export const command: Command<typeof builder> = {
       'Every submission, as JSON',
     ],
     [
-      '$0 submissions list form_2pn3z4prqzza1 --cursor sub_2pbfeqrs7zzbx',
+      '$0 submissions list form_2pn3z4prqzza1 --cursor 3HQgJcTp1RX.5',
       'The page after an earlier one',
+    ],
+    [
+      '$0 submissions list form_2pn3z4prqzza1 --after 2026-12-01 --before 2026-12-08',
+      'The submissions of one week',
     ],
   ]),
   handler,

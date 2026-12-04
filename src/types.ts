@@ -210,6 +210,8 @@ export interface Submission {
 /** A page of a form's submissions, newest first. */
 export interface SubmissionsResponse {
   submissions: Submission[];
+  /** How many submissions match, in the date window if there is one. */
+  total_count: number;
   has_more: boolean;
   /** Sent as `cursor` for the next page. Null on the last one. */
   next_cursor: string | null;
