@@ -316,7 +316,7 @@ describe('forms create', () => {
     // The step the snippet covers is left out, and the user's is printed
     // with its link, as they are from the new shape.
     expect(framed.map(({ kind, title }) => `${kind}: ${title}`)).toEqual([
-      'note: Form created: Contact form (xyzabcde)',
+      'note: Form created: Contact form (form_2pn3z4prqzza1)',
       'box: Next steps',
     ]);
     expect(framed[1]?.message).toBe(
