@@ -33,6 +33,8 @@
 - Check for updates in the background, at most once a day and only in a terminal, instead of before every command.
 - Add `submissions list`, `get`, `delete` and `export`. In a terminal, `list` shows a page at a time and asks before the next one.
 - `forms get` asks, in a terminal, whether to show the submissions of the form. `--submissions` shows them without asking, and `--no-submissions` does not ask.
+- Add `--after` and `--before` to `submissions list`, for the submissions of a date range. A time without an offset is in the time zone of your computer.
+- `submissions list` prints the number of submissions in the list above the first page.
 
 ## 0.9.0
 

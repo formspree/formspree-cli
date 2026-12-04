@@ -133,7 +133,7 @@ The command also prints the link. With `--url`, it prints only the link and open
 
 ### Reading submissions
 
-`submissions list` shows the submissions of a form, newest first, in pages of 20:
+`submissions list` shows the submissions of a form, newest first, in pages of 20. The first line gives the number of submissions in the list:
 
 ```bash
 formspree submissions list <form-id>
@@ -142,11 +142,26 @@ formspree submissions list <form-id> --all --json   # every submission, as JSON
 
 In a terminal, the command asks before it shows the next page. Where nobody can answer, it prints the command for the next page, with `--cursor`. Use `--limit` to change the page size, up to 100. Use `--no-content` to list only the IDs and times.
 
+Use `--after` and `--before` to list only the submissions of a date range:
+
+```bash
+formspree submissions list <form-id> --after 2026-12-01 --before 2026-12-08
+formspree submissions list <form-id> --after 2026-12-01T09:00:00Z
+```
+
+These rules apply to the two options:
+
+- A submission that arrived at exactly the `--after` time is in the list. A submission that arrived at exactly the `--before` time is not in the list.
+- A value is a date, for example `2026-12-01`, or a date and a time, for example `2026-12-01T09:00`. A date alone is the start of that day.
+- A value without an offset is in the time zone of your computer. The API is different, because it reads such a value as UTC. To give an exact time, add `Z` or an offset, for example `+01:00`.
+- The first line of the output shows the date range in your time zone. With `--json`, `total_count` in the response is the number of submissions in the date range.
+- A cursor keeps the date range of its first page. Do not give `--after` or `--before` together with `--cursor`. A cursor does not keep `--limit` or `--no-content`, so the command for the next page includes them.
+
 `forms get` asks in a terminal if you want to see the submissions of the form. Give `--submissions` to show them without the question, or `--no-submissions` to skip it. With `--json --submissions`, the first page of submissions goes in the same JSON document as the form.
 
 `submissions get <submission-id>` shows one submission. `submissions delete <submission-id>` deletes one, and asks first. Where nobody can answer, give `--yes`. A submission ID is unique across Formspree, so these two commands do not need the form. If you run `submissions delete` in a terminal without a submission ID, it asks for the form, then lists its newest submissions so that you can pick one. Give `--form` to skip the question about the form.
 
-`submissions export` makes a file of all the submissions of a form, and prints a link to it:
+`submissions export` makes a file of all the submissions of a form, and prints a link to it. An export has no date range:
 
 ```bash
 formspree submissions export <form-id> --format csv
