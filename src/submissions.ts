@@ -24,6 +24,31 @@ export const when = (createdAt: string): string => {
   });
 };
 
+const TIME =
+  /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:\d{2})?)?$/;
+
+/**
+ * Reads a date or a time typed for `flag`. A date is its midnight. With
+ * no Z or offset it is in the reader's time zone, as `when` shows times.
+ * Anything else is refused, and so is a day that no month has.
+ */
+export const parseTime = (flag: string, text: string): Date => {
+  const [, day, time = '00:00', zone = ''] = TIME.exec(text) ?? [];
+  const date = new Date(`${day}T${time}${zone}`);
+  // Date turns 2026-02-30 into 2 March.
+  const real =
+    day !== undefined &&
+    !Number.isNaN(date.getTime()) &&
+    new Date(`${day}T00:00Z`).toISOString().startsWith(day);
+  if (!real) {
+    throw new v1.UsageError(
+      `${flag} must be a date or a time, like 2026-12-01 or 2026-12-01T09:00:00Z`,
+      { code: 'INVALID_INPUT' },
+    );
+  }
+  return date;
+};
+
 /** A field's value as lines: text keeps its own, anything else is JSON. */
 const lines = (value: unknown): string[] => {
   if (typeof value === 'string') {
@@ -94,13 +119,17 @@ export interface PageOptions {
   cursor?: string | undefined;
   /** False leaves out each submission's fields. */
   content: boolean;
+  /** Only submissions from this time on. */
+  after?: Date | undefined;
+  /** Only submissions before this time, not at it. */
+  before?: Date | undefined;
 }
 
 /** Asks for one page of a form's submissions. */
 export const page = (
   args: v1.CommonArgs,
   form: string,
-  { limit, cursor, content }: PageOptions,
+  { limit, cursor, content, after, before }: PageOptions,
 ) =>
   v1.call<SubmissionsResponse>(args, {
     method: 'get',
@@ -110,6 +139,8 @@ export const page = (
       limit: String(limit),
       ...(cursor ? { cursor } : {}),
       ...(content ? {} : { exclude: 'content' }),
+      ...(after ? { created_after: after.toISOString() } : {}),
+      ...(before ? { created_before: before.toISOString() } : {}),
     },
   });
 
@@ -122,6 +153,29 @@ export const checkLimit = (limit: number): void => {
     );
   }
 };
+
+/**
+ * An end of the date window, as `when` shows a time, with the seconds and
+ * the fraction only when it has them: the reader sees the time they typed.
+ */
+const end = (date: Date): string => {
+  const fraction = date.getMilliseconds() !== 0;
+  return date.toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(fraction || date.getSeconds() !== 0 ? { second: '2-digit' } : {}),
+    ...(fraction ? { fractionalSecondDigits: 3 } : {}),
+  });
+};
+
+/** The date window in the reader's time zone, like `since … and before …`. */
+const windowText = ({ after, before }: PageOptions): string =>
+  [after && `since ${end(after)}`, before && `before ${end(before)}`]
+    .filter(Boolean)
+    .join(' and ');
 
 /** The command that lists the page after `cursor`, with the same options. */
 const nextCommand = (
@@ -162,9 +216,27 @@ export const list = async (
       }
       gathered.push(...data.submissions);
     } else if (first && !data.submissions.length) {
-      log.meta(cursor ? 'No more submissions' : 'No submissions yet');
+      const window = windowText(options);
+      log.meta(
+        cursor
+          ? 'No more submissions'
+          : window
+            ? `No submissions ${window}`
+            : 'No submissions yet',
+      );
       return;
     } else {
+      if (first) {
+        const count = data.total_count;
+        log.meta(
+          [
+            `${count} ${count === 1 ? 'submission' : 'submissions'}`,
+            windowText(options),
+          ]
+            .filter(Boolean)
+            .join(' '),
+        );
+      }
       showPage(data.submissions);
     }
 
