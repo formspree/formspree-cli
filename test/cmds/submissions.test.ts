@@ -369,6 +369,20 @@ describe('submissions list', () => {
       );
     });
 
+    it('shows the seconds and the fraction of a time that has them', async () => {
+      answer(200, pageOf([ada], null, 12));
+
+      await run(list, {
+        ...defaults,
+        after: '2026-12-01T09:00:59',
+        before: '2026-12-08T09:00:00.5Z',
+      });
+
+      expect(output(console.log)).toContain(
+        '12 submissions since 1 Dec 2026, 09:00:59 and before 8 Dec 2026, 09:00:00.500',
+      );
+    });
+
     it('says only the part of the window that was given', async () => {
       answer(200, pageOf([ada], null, 3));
 

@@ -140,12 +140,26 @@ export const checkLimit = (limit: number): void => {
   }
 };
 
+/**
+ * An end of the date window, as `when` shows a time, with the seconds and
+ * the fraction only when it has them: the reader sees the time they typed.
+ */
+const end = (date: Date): string => {
+  const fraction = date.getMilliseconds() !== 0;
+  return date.toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(fraction || date.getSeconds() !== 0 ? { second: '2-digit' } : {}),
+    ...(fraction ? { fractionalSecondDigits: 3 } : {}),
+  });
+};
+
 /** The date window in the reader's time zone, like `since … and before …`. */
 const windowText = ({ after, before }: PageOptions): string =>
-  [
-    after && `since ${when(after.toISOString())}`,
-    before && `before ${when(before.toISOString())}`,
-  ]
+  [after && `since ${end(after)}`, before && `before ${end(before)}`]
     .filter(Boolean)
     .join(' and ');
 
