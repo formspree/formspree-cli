@@ -43,24 +43,38 @@ const preview = (submission: Submission, width = 40): string => {
   return line.length > width ? `${line.slice(0, width - 1)}…` : line;
 };
 
-/** Prints one submission: its id and time, over its fields. */
-export const show = (submission: Submission): void => {
+/** The length of the longest field name in `submissions`. */
+const nameWidth = (submissions: readonly Submission[]): number =>
+  Math.max(
+    0,
+    ...submissions.flatMap((submission) =>
+      Object.keys(submission.fields ?? {}).map((name) => name.length),
+    ),
+  );
+
+/**
+ * Prints one submission: its id and time, over its fields. `width` is how
+ * wide the field names' column is, when it has to match other submissions.
+ */
+export const show = (submission: Submission, width = 0): void => {
   console.log(`  ${submission.id}  ${chalk.gray(when(submission.created_at))}`);
   const pairs = Object.entries(submission.fields ?? {}).map(
     ([name, value]) => [name, lines(value)] as const,
   );
-  v1.rows(pairs);
+  v1.rows(pairs, width);
   if (!pairs.length) console.log('');
 };
 
 /**
  * Prints a page of submissions: each in a block of its fields, or, when
- * the page has none (`--no-content`), as a table of ids and times.
+ * the page has none (`--no-content`), as a table of ids and times. Every
+ * block's values start in the same column, whatever its field names.
  */
 const showPage = (submissions: readonly Submission[]): void => {
   console.log('');
   if (submissions.some((submission) => submission.fields)) {
-    for (const submission of submissions) show(submission);
+    const width = nameWidth(submissions);
+    for (const submission of submissions) show(submission, width);
     return;
   }
   const table = v1.columns(
