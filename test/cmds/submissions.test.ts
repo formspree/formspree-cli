@@ -147,6 +147,27 @@ describe('submissions list', () => {
     expect(shown).not.toContain('More submissions');
   });
 
+  it('starts every value on the page in the same column', async () => {
+    answer(
+      200,
+      pageOf([
+        submission('sub_2pbfeqrs7zzbx', { email: 'ada@example.com' }),
+        submission('sub_2pbfeqrs7zzby', {
+          email: 'bob@example.com',
+          'project-terminated': 'N/a',
+        }),
+      ]),
+    );
+
+    await run(list, defaults);
+
+    // "project-terminated" is 18 wide: both emails start 20 past the indent.
+    const shown = output(console.log);
+    expect(shown).toMatch(/^ {2}email {15}ada@example\.com$/m);
+    expect(shown).toMatch(/^ {2}email {15}bob@example\.com$/m);
+    expect(shown).toMatch(/^ {2}project-terminated {2}N\/a$/m);
+  });
+
   it('lists ids and times in a table with --no-content', async () => {
     answer(200, pageOf([submission('sub_2pbfeqrs7zzbx', null)]));
 

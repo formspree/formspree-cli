@@ -512,13 +512,15 @@ export type Pairs = ReadonlyArray<readonly [label: string, value: Cell]>;
 
 /**
  * Lays label and value pairs out in two columns, a line each, skipping
- * empty values. A value can be an array of lines.
+ * empty values. A value can be an array of lines. The label column is as
+ * wide as its widest label, and at least `minWidth`: tables printed one
+ * after another line up when they share it.
  */
-export const table = (pairs: Pairs): string[] => {
+export const table = (pairs: Pairs, minWidth = 0): string[] => {
   const shown = pairs
     .map(([label, value]) => [label, value ? [value].flat() : []] as const)
     .filter(([, lines]) => lines.length);
-  const width = Math.max(0, ...shown.map(([label]) => label.length));
+  const width = Math.max(minWidth, ...shown.map(([label]) => label.length));
 
   return shown.flatMap(([label, lines]) =>
     lines.map((line, i) => {
@@ -550,8 +552,8 @@ export const columns = (
 };
 
 /** Prints label and value pairs as a table, indented, then a blank line. */
-export const rows = (pairs: Pairs): void => {
-  const lines = table(pairs);
+export const rows = (pairs: Pairs, minWidth = 0): void => {
+  const lines = table(pairs, minWidth);
   for (const line of lines) console.log(`  ${line}`);
   if (lines.length) console.log('');
 };
