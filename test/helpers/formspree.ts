@@ -53,21 +53,29 @@ const summary = ({
   ...rest
 }: FormDetail): FormSummary => rest;
 
-const reported = (action: ActionInput): FormAction =>
-  'app' in action
-    ? { app: action.app, status: 'active' }
-    : {
-        type: action.type,
-        ...(action.type === 'email' ? { to: [action.to].flat() } : {}),
-        status: 'active',
-      };
+/**
+ * An action as Formspree reports it once it's saved: an email address
+ * waits to be verified and an app to be connected.
+ */
+const reported = (action: ActionInput): FormAction => {
+  if ('app' in action) return { app: action.app, status: 'needs_connection' };
+  if (action.type === 'email') {
+    return {
+      type: 'email',
+      to: [action.to].flat(),
+      status: 'pending_verification',
+    };
+  }
+  return { type: action.type, status: 'active' };
+};
 
 /**
  * Formspree in memory, for command tests: the Formspree port over records
  * a test puts in and reads back. It answers as the API does: lists narrow
  * to their account, project or form, submissions come newest first a page
  * at a time, an id it has nothing under is refused with a 404, and a
- * project with forms in it can't be deleted.
+ * project with forms in it can't be deleted. It changes a record by
+ * replacing it, so the objects a test puts in stay as they were.
  *
  * What a test can't put in a record, it scripts: `fail` for a refusal or
  * an error, `progress` for an export that finishes, `validation` for what
@@ -92,19 +100,23 @@ export class FakeFormspree implements Formspree {
   /** Every operation called, in order, without trailing undefined arguments. */
   readonly calls: { operation: Operation; args: unknown[] }[] = [];
 
-  #failures = new Map<Operation, Error[]>();
+  #failures: { operation: Operation; error: Error; id?: string }[] = [];
   #replays = new Map<string, unknown>();
   #made = 0;
 
   /**
-   * Makes the next calls to `operation` reject with `errors`, one each,
-   * before it answers as usual again.
+   * Makes the next call to `operation` reject with `error`, or the next
+   * `times` calls. With `id`, only calls for that id count. After that,
+   * the operation answers as usual again.
    */
-  fail(operation: Operation, ...errors: Error[]): void {
-    this.#failures.set(operation, [
-      ...(this.#failures.get(operation) ?? []),
-      ...errors,
-    ]);
+  fail(
+    operation: Operation,
+    error: Error,
+    { id, times = 1 }: { id?: string; times?: number } = {},
+  ): void {
+    for (let i = 0; i < times; i++) {
+      this.#failures.push({ operation, error, ...(id ? { id } : {}) });
+    }
   }
 
   /** The arguments of each call to `operation`, in order. */
@@ -142,8 +154,8 @@ export class FakeFormspree implements Formspree {
 
   async updateProject(id: string, body: { name: string }) {
     this.#call('updateProject', id, body);
-    const project = this.#project(id);
-    project.name = body.name;
+    const project = { ...this.#project(id), name: body.name };
+    this.projects = this.projects.map((p) => (p.id === id ? project : p));
     return this.#answer({ project });
   }
 
@@ -158,6 +170,7 @@ export class FakeFormspree implements Formspree {
 
   async listForms(query?: { project?: string | undefined }) {
     this.#call('listForms', query);
+    if (query?.project) this.#project(query.project);
     const forms = this.forms.filter(
       (form) => !query?.project || form.project_id === query.project,
     );
@@ -178,24 +191,28 @@ export class FakeFormspree implements Formspree {
           ? this.#newProject(body.project, body.account_id)
           : null;
       const hashid = `f${String(++this.#made).padStart(7, '0')}`;
-      const form: FormDetail = {
-        id: `form_${this.#made}`,
-        name: body.name ?? null,
-        project_id: project?.id ?? null,
-        hashid,
-        url: `https://formspree.io/f/${hashid}`,
-        key: body.key ?? null,
-      };
+      const form = this.#changed(
+        {
+          id: `form_${this.#made}`,
+          name: null,
+          project_id: project?.id ?? null,
+          hashid,
+          url: `https://formspree.io/f/${hashid}`,
+          key: null,
+          links: { dashboard: `https://formspree.io/forms/${hashid}` },
+        },
+        body,
+      );
       this.forms.push(form);
-      this.#change(form, body);
       return this.#answer({ form });
     });
   }
 
   async updateForm(id: string, body: FormBody) {
     this.#call('updateForm', id, body);
-    const form = this.#form(id);
-    this.#change(form, body);
+    const old = this.#form(id);
+    const form = this.#changed(old, body);
+    this.forms = this.forms.map((f) => (f === old ? form : f));
     return this.#answer({ form });
   }
 
@@ -283,16 +300,21 @@ export class FakeFormspree implements Formspree {
     this.#call('getExport', id);
     const found = this.exports.find((e) => e.id === id);
     if (!found) throw new Refused(404, notFound);
-    Object.assign(found, this.progress.shift());
-    return { export: structuredClone(found) };
+    const checked = { ...found, ...this.progress.shift() };
+    this.exports = this.exports.map((e) => (e === found ? checked : e));
+    return { export: structuredClone(checked) };
   }
 
   /** Records the call, then fails it if a test said to. */
   #call(operation: Operation, ...args: unknown[]): void {
     while (args.length && args.at(-1) === undefined) args.pop();
     this.calls.push({ operation, args: structuredClone(args) });
-    const error = this.#failures.get(operation)?.shift();
-    if (error) throw error;
+    const failure = this.#failures.find(
+      (f) => f.operation === operation && (!f.id || f.id === args[0]),
+    );
+    if (!failure) return;
+    this.#failures = this.#failures.filter((f) => f !== failure);
+    throw failure.error;
   }
 
   /** A copy of a form or project, with the next steps a test set. */
@@ -322,24 +344,31 @@ export class FakeFormspree implements Formspree {
   }
 
   #newProject(name: string | null, account?: string): Project {
+    const id = `proj_${++this.#made}`;
     const project: Project = {
-      id: `proj_${++this.#made}`,
+      id,
       account_id: account ?? this.accounts[0]?.id ?? 'acct_none',
       kind: 'cli',
       name,
       timezone: null,
       domain_whitelist: null,
+      links: { dashboard: `https://formspree.io/projects/${id}` },
     };
     this.projects.push(project);
     return project;
   }
 
-  #change(form: FormDetail, body: FormBody): void {
-    if (body.name !== undefined) form.name = body.name;
-    if (body.key !== undefined) form.key = body.key;
-    if (body.fields !== undefined) form.fields = body.fields;
-    if (body.captcha !== undefined) form.captcha = body.captcha;
-    if (body.actions !== undefined) form.actions = body.actions.map(reported);
+  /** The form with what `body` sets. */
+  #changed(form: FormDetail, body: FormBody): FormDetail {
+    const { name, key, fields, captcha, actions } = body;
+    return {
+      ...form,
+      ...(name !== undefined ? { name } : {}),
+      ...(key !== undefined ? { key } : {}),
+      ...(fields !== undefined ? { fields } : {}),
+      ...(captcha !== undefined ? { captcha } : {}),
+      ...(actions !== undefined ? { actions: actions.map(reported) } : {}),
+    };
   }
 
   #project(id: string): Project {
