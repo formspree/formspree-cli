@@ -1,24 +1,21 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useTempConfigDir, output, plain, response } from '../helpers/oauth.ts';
-import {
-  login,
-  answer,
-  requests,
-  headers,
-  problem,
-  run,
-  request,
-  type SentRequest,
-} from '../helpers/v1.ts';
+import { output, plain } from '../helpers/oauth.ts';
+import { problem, run } from '../helpers/v1.ts';
+import { fakeFormspree, type FakeFormspree } from '../helpers/formspree.ts';
 import { CTRL_C, setTTY, unsetTTY, answerPrompts } from '../helpers/clack.ts';
-import type { Submission, SubmissionsResponse } from '../../src/types.ts';
+import { Refused } from '../../src/formspree.ts';
+import type {
+  FormDetail,
+  Submission,
+  SubmissionExport,
+  SubmissionsResponse,
+} from '../../src/types.ts';
 import { command as list } from '../../src/cmds/submissions/list.ts';
 import { command as get } from '../../src/cmds/submissions/get.ts';
 import { command as del } from '../../src/cmds/submissions/delete.ts';
 import { command as exportFile } from '../../src/cmds/submissions/export.ts';
 import { command as getForm } from '../../src/cmds/forms/get.ts';
 
-vi.mock('axios');
 vi.mock('@clack/prompts', () => import('../helpers/clack.ts'));
 
 const FORM = 'form_2pn3z4prqzza1';
@@ -53,17 +50,21 @@ const bob = submission('sub_2pbfeqrs7zzby', {
   message: 'Hi',
 });
 
-/** The forms list, for the picker. */
-const forms = [
-  {
-    id: FORM,
-    name: 'Contact form',
-    project_id: null,
-    hashid: 'xyzabcde',
-    url: 'https://formspree.io/f/xyzabcde',
-    key: null,
-  },
-];
+/** The form the submissions came to. */
+const form: FormDetail = {
+  id: FORM,
+  name: 'Contact form',
+  project_id: null,
+  hashid: 'xyzabcde',
+  url: 'https://formspree.io/f/xyzabcde',
+  key: null,
+};
+
+/** n more submissions, to fill a page or a count. */
+const many = (n: number): Submission[] =>
+  Array.from({ length: n }, (_, i) => submission(`sub_many${i}`));
+
+let formspree: FakeFormspree;
 
 const pageOf = (
   submissions: Submission[],
@@ -77,14 +78,6 @@ const pageOf = (
   links: { self: `${API}/submissions?form_id=${FORM}`, form: FORM_URL },
 });
 
-/** Answers the submission list with `pages`, by the cursor asked for. */
-const servePages = (pages: Record<string, SubmissionsResponse>): void => {
-  request.mockImplementation((config: SentRequest) =>
-    response(200, pages[config.params?.cursor ?? 'first']),
-  );
-};
-
-let credentialsFile: string;
 const stdoutTTY = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
 
 /** Makes stdout look like a terminal, or piped. */
@@ -102,8 +95,8 @@ const attended = (): void => {
 };
 
 beforeEach(() => {
-  credentialsFile = useTempConfigDir();
-  login(credentialsFile);
+  formspree = fakeFormspree();
+  formspree.forms = [form];
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
@@ -115,7 +108,6 @@ beforeEach(() => {
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
-  request.mockReset();
   unsetTTY();
   if (stdoutTTY) Object.defineProperty(process.stdout, 'isTTY', stdoutTTY);
   else Reflect.deleteProperty(process.stdout, 'isTTY');
@@ -124,18 +116,20 @@ afterEach(() => {
 
 describe('submissions list', () => {
   const defaults = { form: FORM, limit: 20, content: true };
+  const query = (extra: object = {}) => ({
+    form: FORM,
+    limit: 20,
+    content: true,
+    ...extra,
+  });
 
   it('shows each submission in a block of its fields', async () => {
-    answer(200, pageOf([ada, bob]));
+    formspree.submissions = [ada, bob];
 
     await run(list, defaults);
 
-    expect(requests()).toEqual([
-      {
-        method: 'get',
-        url: `${API}/submissions`,
-        params: { form_id: FORM, limit: '20' },
-      },
+    expect(formspree.calls).toEqual([
+      { operation: 'listSubmissions', args: [query()] },
     ]);
     const shown = output(console.log);
     expect(shown).toMatch(/^ {2}sub_2pbfeqrs7zzbx {2}2 Dec 2026, 12:00$/m);
@@ -150,16 +144,13 @@ describe('submissions list', () => {
   });
 
   it('starts every value on the page in the same column', async () => {
-    answer(
-      200,
-      pageOf([
-        submission('sub_2pbfeqrs7zzbx', { email: 'ada@example.com' }),
-        submission('sub_2pbfeqrs7zzby', {
-          email: 'bob@example.com',
-          'project-terminated': 'N/a',
-        }),
-      ]),
-    );
+    formspree.submissions = [
+      submission('sub_2pbfeqrs7zzbx', { email: 'ada@example.com' }),
+      submission('sub_2pbfeqrs7zzby', {
+        email: 'bob@example.com',
+        'project-terminated': 'N/a',
+      }),
+    ];
 
     await run(list, defaults);
 
@@ -171,46 +162,39 @@ describe('submissions list', () => {
   });
 
   it('lists ids and times in a table with --no-content', async () => {
-    answer(200, pageOf([submission('sub_2pbfeqrs7zzbx', null)]));
+    formspree.submissions = [submission('sub_2pbfeqrs7zzbx')];
 
     await run(list, { ...defaults, content: false });
 
-    expect(requests()[0]?.params).toEqual({
-      form_id: FORM,
-      limit: '20',
-      exclude: 'content',
-    });
+    expect(formspree.sent('listSubmissions')[0]?.[0]).toEqual(
+      query({ content: false }),
+    );
     const shown = output(console.log);
     expect(shown).toMatch(/^ {2}ID {17}Received$/m);
     expect(shown).toMatch(/^ {2}sub_2pbfeqrs7zzbx {2}2 Dec 2026/m);
   });
 
   it('says so when there are none', async () => {
-    answer(200, pageOf([]));
-
     await run(list, defaults);
 
     expect(output(console.log)).toContain('No submissions yet');
   });
 
   it('prints the command for the next page when nobody is at a terminal', async () => {
-    answer(200, pageOf([ada], '3HQgJcTp1RX.5'));
+    formspree.submissions = [ada, bob];
     const { asked } = answerPrompts([]);
 
     await run(list, { ...defaults, limit: 1, content: false });
 
     expect(asked).toEqual([]);
     expect(output(console.log)).toContain(
-      `More submissions: formspree submissions list ${FORM} --limit 1 --no-content --cursor 3HQgJcTp1RX.5`,
+      `More submissions: formspree submissions list ${FORM} --limit 1 --no-content --cursor 1`,
     );
   });
 
   it('asks before each next page in a terminal', async () => {
     attended();
-    servePages({
-      first: pageOf([ada], '3HQgJcTp1RX.5'),
-      '3HQgJcTp1RX.5': pageOf([bob], '3HQgJcTp1RX.10'),
-    });
+    formspree.submissions = [ada, bob, ...many(1)];
     const { asked } = answerPrompts([true, false]);
 
     await run(list, { ...defaults, limit: 1 });
@@ -219,9 +203,9 @@ describe('submissions list', () => {
       { kind: 'confirm', message: 'Show the next 1?' },
       { kind: 'confirm', message: 'Show the next 1?' },
     ]);
-    expect(requests().map((r) => r.params)).toEqual([
-      { form_id: FORM, limit: '1' },
-      { form_id: FORM, limit: '1', cursor: '3HQgJcTp1RX.5' },
+    expect(formspree.sent('listSubmissions')).toEqual([
+      [query({ limit: 1 })],
+      [query({ limit: 1, cursor: '1' })],
     ]);
     expect(output(console.log)).toContain('bob@example.com');
     expect(output(console.log)).not.toContain('More submissions');
@@ -229,49 +213,43 @@ describe('submissions list', () => {
 
   it('does not ask when stdout is piped, even with someone at the keyboard', async () => {
     setTTY(true);
-    answer(200, pageOf([ada], '3HQgJcTp1RX.5'));
+    formspree.submissions = [ada, bob];
     const { asked } = answerPrompts([]);
 
-    await run(list, defaults);
+    await run(list, { ...defaults, limit: 1 });
 
     expect(asked).toEqual([]);
-    expect(output(console.log)).toContain('--cursor 3HQgJcTp1RX.5');
+    expect(output(console.log)).toContain('--cursor 1');
   });
 
   it('starts after --cursor', async () => {
-    answer(200, pageOf([]));
+    formspree.submissions = [ada, bob];
 
-    await run(list, { ...defaults, cursor: '3HQgJcTp1RX.5' });
+    await run(list, { ...defaults, cursor: '2' });
 
-    expect(requests()[0]?.params).toEqual({
-      form_id: FORM,
-      limit: '20',
-      cursor: '3HQgJcTp1RX.5',
-    });
+    expect(formspree.sent('listSubmissions')[0]?.[0]).toEqual(
+      query({ cursor: '2' }),
+    );
     expect(output(console.log)).toContain('No more submissions');
   });
 
   it('prints the page as the API sent it with --json', async () => {
-    const sent = pageOf([ada], '3HQgJcTp1RX.5');
-    answer(200, sent);
+    formspree.submissions = [ada, bob];
 
-    await run(list, { ...defaults, json: true });
+    await run(list, { ...defaults, limit: 1, json: true });
 
-    expect(JSON.parse(output(console.log))).toEqual(sent);
+    expect(JSON.parse(output(console.log))).toEqual(pageOf([ada], '1', 2));
   });
 
   it('follows every page with --all, and prints them together with --json', async () => {
     attended();
-    servePages({
-      first: pageOf([ada], '3HQgJcTp1RX.5'),
-      '3HQgJcTp1RX.5': pageOf([bob]),
-    });
+    formspree.submissions = [ada, bob];
     const { asked } = answerPrompts([]);
 
-    await run(list, { ...defaults, all: true, json: true });
+    await run(list, { ...defaults, limit: 1, all: true, json: true });
 
     expect(asked).toEqual([]);
-    expect(requests()).toHaveLength(2);
+    expect(formspree.sent('listSubmissions')).toHaveLength(2);
     expect(JSON.parse(output(console.log))).toEqual({
       submissions: [ada, bob],
     });
@@ -282,7 +260,7 @@ describe('submissions list', () => {
     async (limit) => {
       await run(list, { ...defaults, limit });
 
-      expect(request).not.toHaveBeenCalled();
+      expect(formspree.calls).toEqual([]);
       expect(output(console.error)).toContain(
         '--limit must be a whole number from 1 to 100',
       );
@@ -297,41 +275,33 @@ describe('submissions list', () => {
     };
 
     it('sends --after and --before as ISO times', async () => {
-      answer(200, pageOf([]));
-
       await run(list, { ...defaults, ...week });
 
-      expect(requests()[0]?.params).toEqual({
-        form_id: FORM,
-        limit: '20',
-        created_after: '2026-12-01T00:00:00.000Z',
-        created_before: '2026-12-08T00:00:00.000Z',
-      });
+      expect(formspree.sent('listSubmissions')[0]?.[0]).toEqual(
+        query({
+          after: new Date('2026-12-01T00:00:00.000Z'),
+          before: new Date('2026-12-08T00:00:00.000Z'),
+        }),
+      );
     });
 
     it('sends only the side that was given', async () => {
-      answer(200, pageOf([]));
-
       await run(list, { ...defaults, before: '2026-12-08T09:30' });
 
-      expect(requests()[0]?.params).toEqual({
-        form_id: FORM,
-        limit: '20',
-        created_before: '2026-12-08T09:30:00.000Z',
-      });
+      expect(formspree.sent('listSubmissions')[0]?.[0]).toEqual(
+        query({ before: new Date('2026-12-08T09:30:00.000Z') }),
+      );
     });
 
     it("reads a time with no offset in the reader's zone", async () => {
       const zone = process.env.TZ;
       process.env.TZ = 'America/New_York';
       try {
-        answer(200, pageOf([]));
-
         await run(list, { ...defaults, ...week, before: '2026-12-08 09:00' });
 
-        expect(requests()[0]?.params).toMatchObject({
-          created_after: '2026-12-01T05:00:00.000Z',
-          created_before: '2026-12-08T14:00:00.000Z',
+        expect(formspree.sent('listSubmissions')[0]?.[0]).toMatchObject({
+          after: new Date('2026-12-01T05:00:00.000Z'),
+          before: new Date('2026-12-08T14:00:00.000Z'),
         });
         expect(output(console.log)).toContain(
           'No submissions since 1 Dec 2026, 00:00 and before 8 Dec 2026, 09:00',
@@ -342,14 +312,14 @@ describe('submissions list', () => {
     });
 
     it('reads Z and an offset as the same instant', async () => {
-      answer(200, pageOf([]));
       await run(list, { ...defaults, after: '2026-12-01T09:00:00Z' });
-      answer(200, pageOf([]));
       await run(list, { ...defaults, after: '2026-12-01T10:00:00+01:00' });
 
-      const [z, offset] = requests().map((r) => r.params?.created_after);
-      expect(z).toBe('2026-12-01T09:00:00.000Z');
-      expect(offset).toBe(z);
+      const [z, offset] = formspree
+        .sent('listSubmissions')
+        .map(([asked]) => (asked as { after?: Date }).after);
+      expect(z).toEqual(new Date('2026-12-01T09:00:00.000Z'));
+      expect(offset).toEqual(z);
     });
 
     it.each([
@@ -360,7 +330,7 @@ describe('submissions list', () => {
     ])('refuses a bad %s without asking the API', async (flag, bad) => {
       await run(list, { ...defaults, ...bad });
 
-      expect(request).not.toHaveBeenCalled();
+      expect(formspree.calls).toEqual([]);
       expect(output(console.error)).toContain(
         `${flag} must be a date or a time, like 2026-12-01 or 2026-12-01T09:00:00Z`,
       );
@@ -370,9 +340,9 @@ describe('submissions list', () => {
     it.each([{ after: '2026-12-01' }, { before: '2026-12-08' }])(
       'refuses --cursor with %o without asking the API',
       async (window) => {
-        await run(list, { ...defaults, cursor: '3HQgJcTp1RX.5', ...window });
+        await run(list, { ...defaults, cursor: '2', ...window });
 
-        expect(request).not.toHaveBeenCalled();
+        expect(formspree.calls).toEqual([]);
         expect(output(console.error)).toContain(
           '--cursor keeps the dates of its first page. Leave out --after and --before, or start again without --cursor',
         );
@@ -381,7 +351,7 @@ describe('submissions list', () => {
     );
 
     it('says how many there are, and the window', async () => {
-      answer(200, pageOf([ada], null, 12));
+      formspree.submissions = many(12);
 
       await run(list, { ...defaults, ...week });
 
@@ -391,7 +361,7 @@ describe('submissions list', () => {
     });
 
     it('shows the seconds and the fraction of a time that has them', async () => {
-      answer(200, pageOf([ada], null, 12));
+      formspree.submissions = many(12);
 
       await run(list, {
         ...defaults,
@@ -405,7 +375,7 @@ describe('submissions list', () => {
     });
 
     it('says only the part of the window that was given', async () => {
-      answer(200, pageOf([ada], null, 3));
+      formspree.submissions = many(3);
 
       await run(list, { ...defaults, after: '2026-12-01' });
 
@@ -414,7 +384,10 @@ describe('submissions list', () => {
     });
 
     it('says so when the window is empty', async () => {
-      answer(200, pageOf([], null, 0));
+      formspree.submissions = [
+        { ...ada, created_at: '2026-11-30T12:00:00Z' },
+        { ...bob, created_at: '2026-12-08T00:00:00Z' },
+      ];
 
       await run(list, { ...defaults, ...week });
 
@@ -424,31 +397,32 @@ describe('submissions list', () => {
     });
 
     it('prints a next-page command with the cursor and no dates', async () => {
-      answer(200, pageOf([ada], '3HQgJcTp1RX.5.8dZwUuOwE', 2));
+      formspree.submissions = many(21);
 
       await run(list, { ...defaults, ...week });
 
       const shown = output(console.log);
       expect(shown).toContain(
-        `More submissions: formspree submissions list ${FORM} --cursor 3HQgJcTp1RX.5.8dZwUuOwE`,
+        `More submissions: formspree submissions list ${FORM} --cursor 20`,
       );
       expect(shown).not.toContain('--after');
       expect(shown).not.toContain('--before');
     });
 
     it('prints the page as sent, with no count line, for --json', async () => {
-      const sent = pageOf([ada], null, 12);
-      answer(200, sent);
+      formspree.submissions = many(12);
 
       await run(list, { ...defaults, ...week, json: true });
 
       expect(output(console.log)).not.toContain('submissions since');
-      expect(JSON.parse(output(console.log))).toEqual(sent);
+      expect(JSON.parse(output(console.log))).toEqual(
+        pageOf(many(12), null, 12),
+      );
     });
   });
 
   it('counts the submissions before the first page', async () => {
-    answer(200, pageOf([ada, bob], null, 134));
+    formspree.submissions = many(134);
 
     await run(list, defaults);
 
@@ -456,7 +430,7 @@ describe('submissions list', () => {
   });
 
   it('counts one submission in the singular', async () => {
-    answer(200, pageOf([ada]));
+    formspree.submissions = [ada];
 
     await run(list, defaults);
 
@@ -464,10 +438,7 @@ describe('submissions list', () => {
   });
 
   it('counts only before the first page', async () => {
-    servePages({
-      first: pageOf([ada], '3HQgJcTp1RX.5', 2),
-      '3HQgJcTp1RX.5': pageOf([bob], null, 2),
-    });
+    formspree.submissions = [ada, bob];
 
     await run(list, { ...defaults, limit: 1, all: true });
 
@@ -475,7 +446,10 @@ describe('submissions list', () => {
   });
 
   it('reports a form that is not there', async () => {
-    answer(404, problem(404, 'Form not found'));
+    formspree.fail(
+      'listSubmissions',
+      new Refused(404, problem(404, 'Form not found')),
+    );
 
     await run(list, defaults);
 
@@ -485,20 +459,20 @@ describe('submissions list', () => {
 });
 
 describe('submissions get', () => {
-  it('shows the submission', async () => {
-    answer(200, { submission: ada });
+  beforeEach(() => {
+    formspree.submissions = [ada];
+  });
 
+  it('shows the submission', async () => {
     await run(get, { submission: ada.id });
 
-    expect(requests()).toEqual([
-      { method: 'get', url: `${API}/submissions/sub_2pbfeqrs7zzbx` },
+    expect(formspree.calls).toEqual([
+      { operation: 'getSubmission', args: [ada.id] },
     ]);
     expect(output(console.log)).toMatch(/^ {2}email {4}ada@example\.com$/m);
   });
 
   it('prints it as JSON with --json', async () => {
-    answer(200, { submission: ada });
-
     await run(get, { submission: ada.id, json: true });
 
     expect(JSON.parse(output(console.log))).toEqual({ submission: ada });
@@ -506,14 +480,17 @@ describe('submissions get', () => {
 });
 
 describe('submissions delete', () => {
-  it('deletes with --yes', async () => {
-    answer(204, '');
+  beforeEach(() => {
+    formspree.submissions = [ada, bob];
+  });
 
+  it('deletes with --yes', async () => {
     await run(del, { submission: ada.id, yes: true });
 
-    expect(requests()).toEqual([
-      { method: 'delete', url: `${API}/submissions/sub_2pbfeqrs7zzbx` },
+    expect(formspree.calls).toEqual([
+      { operation: 'deleteSubmission', args: [ada.id] },
     ]);
+    expect(formspree.submissions).toEqual([bob]);
     expect(output(console.log)).toContain(
       'Submission deleted: sub_2pbfeqrs7zzbx',
     );
@@ -524,7 +501,7 @@ describe('submissions delete', () => {
 
     await run(del, { submission: ada.id });
 
-    expect(request).not.toHaveBeenCalled();
+    expect(formspree.calls).toEqual([]);
     expect(output(console.error)).toContain('--yes');
     expect(process.exitCode).toBe(2);
   });
@@ -541,31 +518,22 @@ describe('submissions delete', () => {
     expect(asked).toEqual([
       { kind: 'confirm', message: 'Delete submission sub_2pbfeqrs7zzbx?' },
     ]);
-    expect(request).not.toHaveBeenCalled();
+    expect(formspree.sent('deleteSubmission')).toEqual([]);
+    expect(formspree.submissions).toEqual([ada, bob]);
     expect(output(console.log)).toContain('Nothing deleted');
   });
 
   describe('with no submission named', () => {
-    const other = {
-      ...forms[0]!,
+    const other: FormDetail = {
+      ...form,
       id: 'form_8kq4m7wvxh3c9',
+      hashid: 'newslett',
       name: 'Newsletter',
-    };
-    const LIST = {
-      method: 'get',
-      url: `${API}/submissions`,
-      params: { form_id: FORM, limit: '20' },
     };
 
     beforeEach(() => {
       setTTY(true);
-      request.mockImplementation((config: SentRequest) => {
-        if (config.method === 'delete') return response(204, '');
-        if (config.url === `${API}/forms`) {
-          return response(200, { forms: [...forms, other] });
-        }
-        return response(200, pageOf([ada, bob]));
-      });
+      formspree.forms = [form, other];
     });
 
     it("lists --form's newest to pick from, then asks before deleting", async () => {
@@ -583,10 +551,15 @@ describe('submissions delete', () => {
         kind: 'confirm',
         message: 'Delete submission sub_2pbfeqrs7zzbx?',
       });
-      expect(requests()).toEqual([
-        LIST,
-        { method: 'delete', url: `${API}/submissions/sub_2pbfeqrs7zzbx` },
+      expect(formspree.calls.map((call) => call.operation)).toEqual([
+        'listSubmissions',
+        'deleteSubmission',
       ]);
+      expect(formspree.sent('listSubmissions')[0]?.[0]).toMatchObject({
+        form: FORM,
+        limit: 20,
+      });
+      expect(formspree.sent('deleteSubmission')).toEqual([[ada.id]]);
     });
 
     it('asks which form first without --form', async () => {
@@ -600,19 +573,22 @@ describe('submissions delete', () => {
         'Delete submission sub_2pbfeqrs7zzbx?',
       ]);
       expect(asked[0]?.options).toEqual(['Contact form', 'Newsletter']);
-      expect(requests()).toEqual([
-        { method: 'get', url: `${API}/forms` },
-        LIST,
-        { method: 'delete', url: `${API}/submissions/sub_2pbfeqrs7zzbx` },
+      expect(formspree.calls.map((call) => call.operation)).toEqual([
+        'listForms',
+        'listSubmissions',
+        'deleteSubmission',
       ]);
+      expect(formspree.sent('deleteSubmission')).toEqual([[ada.id]]);
     });
 
     it('says so when there are no forms to pick from', async () => {
-      answer(200, { forms: [] });
+      formspree.forms = [];
 
       await run(del, {});
 
-      expect(requests()).toHaveLength(1);
+      expect(formspree.calls.map((call) => call.operation)).toEqual([
+        'listForms',
+      ]);
       expect(output(console.log)).toContain(
         'No forms, so no submissions to delete',
       );
@@ -623,14 +599,17 @@ describe('submissions delete', () => {
 
       await run(del, { form: FORM });
 
-      expect(requests().map((r) => r.method)).toEqual(['get']);
+      expect(formspree.calls.map((call) => call.operation)).toEqual([
+        'listSubmissions',
+      ]);
+      expect(formspree.submissions).toEqual([ada, bob]);
       expect(process.exitCode).toBe(130);
     });
 
     it('asks for the id with --json', async () => {
       await run(del, { form: FORM, json: true });
 
-      expect(request).not.toHaveBeenCalled();
+      expect(formspree.calls).toEqual([]);
       const failure = JSON.parse(output(console.log));
       expect(failure.error.code).toBe('MISSING_ARGUMENT');
       expect(failure.error.message).toBe(
@@ -645,30 +624,14 @@ describe('submissions delete', () => {
 });
 
 describe('submissions export', () => {
-  const EXPORT_ID = 'xyzabcde_0123456789abcdef0123456789abcdef';
-  const exported = (
-    status: 'pending' | 'completed' | 'error',
-    url: string | null = null,
-  ) => ({
-    export: {
-      id: EXPORT_ID,
-      form_id: FORM,
-      status,
-      url,
-      links: { form: FORM_URL, self: `${API}/exports/${EXPORT_ID}` },
-    },
-  });
   const FILE = 'https://files.example/export.csv';
   const defaults = { form: FORM, format: 'json' as const, wait: true };
 
-  /** Answers the start, then each check in turn. */
-  const serve = (...checks: ReturnType<typeof exported>[]): void => {
-    request.mockImplementation((config: SentRequest) =>
-      response(
-        200,
-        config.method === 'post' ? exported('pending') : checks.shift(),
-      ),
-    );
+  /** The export the fake started, whose id it made. */
+  const started = (): SubmissionExport => {
+    const [made] = formspree.exports;
+    if (!made) throw new Error('No export was started');
+    return made;
   };
 
   /** Runs the command with the waits between checks skipped. */
@@ -680,37 +643,48 @@ describe('submissions export', () => {
   };
 
   it('starts the export, waits for the file, then prints its link', async () => {
-    serve(exported('pending'), exported('completed', FILE));
+    formspree.progress.push(
+      { status: 'pending' },
+      { status: 'completed', url: FILE },
+    );
 
     await runWaiting({ ...defaults, format: 'csv', idempotencyKey: 'k1' });
 
-    expect(requests()).toEqual([
+    const { id } = started();
+    expect(formspree.calls).toEqual([
       {
-        method: 'post',
-        url: `${API}/exports`,
-        data: { form_id: FORM, format: 'csv' },
+        operation: 'exportSubmissions',
+        args: [{ form: FORM, format: 'csv' }, { idempotencyKey: 'k1' }],
       },
-      { method: 'get', url: `${API}/exports/${EXPORT_ID}` },
-      { method: 'get', url: `${API}/exports/${EXPORT_ID}` },
+      { operation: 'getExport', args: [id] },
+      { operation: 'getExport', args: [id] },
     ]);
-    expect(headers(0)['Idempotency-Key']).toBe('k1');
     const shown = output(console.log);
     expect(shown).toContain('Export ready');
     expect(shown).toContain(FILE);
-    expect(shown).toContain(`formspree submissions export --id ${EXPORT_ID}`);
+    expect(shown).toContain(`formspree submissions export --id ${id}`);
   });
 
   it('prints the export as it starts with --no-wait', async () => {
-    serve();
-
     await run(exportFile, { ...defaults, wait: false, json: true });
 
-    expect(requests()).toHaveLength(1);
-    expect(JSON.parse(output(console.log))).toEqual(exported('pending'));
+    expect(formspree.sent('getExport')).toEqual([]);
+    expect(JSON.parse(output(console.log))).toEqual({ export: started() });
+    expect(started().status).toBe('pending');
   });
 
   it('checks on an export with --id, without the form', async () => {
-    answer(200, exported('completed', FILE));
+    const EXPORT_ID = 'xyzabcde_0123456789abcdef0123456789abcdef';
+    formspree.exports = [
+      {
+        id: EXPORT_ID,
+        form_id: FORM,
+        status: 'pending',
+        url: null,
+        links: { form: FORM_URL, self: `${API}/exports/${EXPORT_ID}` },
+      },
+    ];
+    formspree.progress.push({ status: 'completed', url: FILE });
 
     await run(exportFile, {
       format: 'json',
@@ -719,18 +693,18 @@ describe('submissions export', () => {
       json: true,
     });
 
-    expect(requests()).toEqual([
-      { method: 'get', url: `${API}/exports/${EXPORT_ID}` },
+    expect(formspree.calls).toEqual([
+      { operation: 'getExport', args: [EXPORT_ID] },
     ]);
-    expect(JSON.parse(output(console.log))).toEqual(
-      exported('completed', FILE),
-    );
+    expect(JSON.parse(output(console.log))).toEqual({
+      export: { ...formspree.exports[0], status: 'completed', url: FILE },
+    });
   });
 
   it('asks for the form when there is neither a form nor --id', async () => {
     await run(exportFile, { format: 'json', wait: true });
 
-    expect(request).not.toHaveBeenCalled();
+    expect(formspree.calls).toEqual([]);
     expect(output(console.error)).toContain(
       'Say which form to export: formspree submissions export <form>',
     );
@@ -738,7 +712,7 @@ describe('submissions export', () => {
   });
 
   it('fails when the export does', async () => {
-    serve(exported('error'));
+    formspree.progress.push({ status: 'error' });
 
     await runWaiting(defaults);
 
@@ -747,37 +721,26 @@ describe('submissions export', () => {
   });
 
   it('reports a check that fails, and stops asking', async () => {
-    request.mockImplementation((config: SentRequest) =>
-      config.method === 'post'
-        ? response(200, exported('pending'))
-        : response(500, problem(500, 'Something broke')),
+    formspree.fail(
+      'getExport',
+      new Refused(500, problem(500, 'Something broke')),
     );
 
     await runWaiting(defaults);
 
-    expect(requests()).toHaveLength(2);
+    expect(formspree.calls.map((call) => call.operation)).toEqual([
+      'exportSubmissions',
+      'getExport',
+    ]);
     expect(output(console.error)).toContain('Something broke (500)');
     expect(process.exitCode).toBe(1);
   });
 });
 
 describe('forms get, then its submissions', () => {
-  const form = {
-    id: FORM,
-    name: 'Contact form',
-    project_id: null,
-    hashid: 'xyzabcde',
-    url: 'https://formspree.io/f/xyzabcde',
-    key: null,
-  };
-
   // The form by whichever id was typed; its submissions by its form_ id.
   beforeEach(() => {
-    request.mockImplementation((config: SentRequest) =>
-      config.url.endsWith('/submissions')
-        ? response(200, pageOf([ada]))
-        : response(200, { form }),
-    );
+    formspree.submissions = [ada];
   });
 
   it('asks in a terminal, and lists them when answered yes', async () => {
@@ -789,12 +752,11 @@ describe('forms get, then its submissions', () => {
     expect(asked).toEqual([
       { kind: 'confirm', message: "Show this form's submissions?" },
     ]);
-    expect(requests()).toEqual([
-      { method: 'get', url: 'https://formspree.io/api/v1/forms/xyzabcde' },
+    expect(formspree.calls).toEqual([
+      { operation: 'getForm', args: ['xyzabcde'] },
       {
-        method: 'get',
-        url: `${API}/submissions`,
-        params: { form_id: FORM, limit: '20' },
+        operation: 'listSubmissions',
+        args: [{ form: FORM, limit: 20, content: true }],
       },
     ]);
     expect(output(console.log)).toMatch(/^> 1 submission$/m);
@@ -807,7 +769,7 @@ describe('forms get, then its submissions', () => {
 
     await run(getForm, { form: FORM });
 
-    expect(requests()).toHaveLength(1);
+    expect(formspree.calls).toHaveLength(1);
     expect(output(console.log)).toContain('Contact form (form_2pn3z4prqzza1)');
   });
 
@@ -823,7 +785,7 @@ describe('forms get, then its submissions', () => {
     await run(getForm, { form: FORM, ...args });
 
     expect(asked).toEqual([]);
-    expect(requests()).toHaveLength(1);
+    expect(formspree.calls).toHaveLength(1);
   });
 
   it('lists them without asking with --submissions', async () => {
