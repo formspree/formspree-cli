@@ -18,8 +18,6 @@ const handler = v1.run(
     const credential = api.apiKey(args.key) ? 'api_key' : 'login';
 
     if (args.json) {
-      // The API's answer, with what only the CLI knows: which server it's
-      // talking to, and what it's signing requests with.
       console.log(JSON.stringify({ endpoint, credential, ...listed }, null, 2));
       return;
     }
@@ -39,7 +37,6 @@ const handler = v1.run(
     }
     console.log('');
   },
-  // Whether there's a login is the answer here, so none is offered.
   { offerLogin: false },
 );
 

@@ -5,6 +5,7 @@ import type { Args, Command } from '../command.ts';
 import { withExamples } from '../command.ts';
 import * as failure from '../failure.ts';
 import * as forms from '../forms.ts';
+import { AlreadyReported } from '../formspree.ts';
 import type { Formspree } from '../formspree.ts';
 import * as log from '../log.ts';
 import * as oauth from '../oauth.ts';
@@ -30,15 +31,7 @@ type OpenArgs = Args<typeof builder>;
 /** A project's id is `proj_…` or a bare number; anything else is a form. */
 const isProject = (id: string): boolean => /^(proj_|\d+$)/.test(id);
 
-/**
- * The page to open. A form or project is looked up, since its page is
- * where the API says it is. Resolves with undefined when the API gave
- * no link, which has been reported by then.
- */
-const page = async (
-  args: OpenArgs,
-  formspree: Formspree,
-): Promise<string | undefined> => {
+const page = async (args: OpenArgs, formspree: Formspree): Promise<string> => {
   const { target } = args;
   if (target === undefined) return `${oauth.endpoint()}/forms`;
   if (target === 'docs') return DOCS;
@@ -51,6 +44,7 @@ const page = async (
         code: 'NO_DASHBOARD_LINK',
         message: 'The API gave no dashboard link for this project',
       });
+      throw new AlreadyReported();
     }
     return dashboard;
   }
@@ -61,7 +55,6 @@ const page = async (
 
 const handler = v1.run(async (args: OpenArgs, formspree) => {
   const url = await page(args, formspree);
-  if (!url) return;
 
   if (args.json) {
     console.log(JSON.stringify({ url }, null, 2));

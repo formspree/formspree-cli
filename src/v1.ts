@@ -8,7 +8,7 @@ import * as failure from './failure.ts';
 import type { Failure } from './failure.ts';
 import { UsageError } from './failure.ts';
 import type { Formspree } from './formspree.ts';
-import { Refused, RequestFailed, Stopped } from './formspree.ts';
+import { Refused, RequestFailed, AlreadyReported } from './formspree.ts';
 import * as http from './formspree/http.ts';
 import * as log from './log.ts';
 import * as messages from './messages.ts';
@@ -188,16 +188,9 @@ const notLoggedIn = (reason: string): Failure => ({
   ],
 });
 
-/** The 401 a refused credential's error carries, if it has a body. */
 const refusal = (error: api.LoginRequired | api.InvalidKey): unknown =>
   error.response?.data;
 
-/**
- * Reports a request that got no answer from the API to act on: there was
- * no credential to send, the key was refused, or the request failed. A
- * refused credential is the API's answer too: with --json its body goes to
- * stdout like any other refusal.
- */
 const reportFailure = (
   args: CommonArgs,
   error: api.LoginRequired | api.InvalidKey | RequestFailed,
@@ -253,13 +246,6 @@ const reportFailure = (
   }
 };
 
-/**
- * Reports a request the API refused, and sets the exit code from its
- * status. With --json its body goes to stdout as it came, so a script
- * gets the problem's `errors` and `next_steps`. A refusal with no JSON
- * body, like a proxy's error page, is reported as the CLI's own failures
- * are.
- */
 export const refused = (args: CommonArgs, { status, body }: Refused): void => {
   if (!args.json) {
     reportProblem(status, body);
@@ -276,7 +262,6 @@ export const refused = (args: CommonArgs, { status, body }: Refused): void => {
   process.exitCode = failure.exitForStatus(status);
 };
 
-/** Prints an API body: as JSON with --json, else with `render`. */
 export const print = <T>(
   args: CommonArgs,
   data: T,
@@ -289,7 +274,6 @@ export const print = <T>(
   }
 };
 
-/** Builds the Formspree port a command runs with. */
 export type Connect = (
   args: CommonArgs,
   options: { offerLogin: boolean },
@@ -297,22 +281,10 @@ export type Connect = (
 
 let connect: Connect = http.connect;
 
-/**
- * Has every command from now on run with the port `factory` builds: for
- * tests, which hand commands a fake Formspree.
- */
 export const connectWith = (factory: Connect): void => {
   connect = factory;
 };
 
-/**
- * Wraps a command's handler. It hands the handler the Formspree port, and
- * reports what the handler leaves over: input the CLI can't use, a prompt
- * that was abandoned, and a request that failed.
- *
- * `offerLogin: false` is for a command whose answer is whether there's a
- * login: it reports that there's none, without offering one.
- */
 export const run =
   <A>(
     handler: (args: A, formspree: Formspree) => Promise<void>,
@@ -326,7 +298,7 @@ export const run =
       if (error instanceof prompt.Cancelled) {
         // The prompt has already said so.
         process.exitCode = 130;
-      } else if (error instanceof Stopped) {
+      } else if (error instanceof AlreadyReported) {
         // So has whatever stopped the command.
         process.exitCode ??= 1;
       } else if (error instanceof UsageError) {

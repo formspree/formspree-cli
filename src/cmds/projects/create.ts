@@ -104,7 +104,6 @@ const handler = v1.run(async (args: CreateArgs, formspree) => {
     spinner.start('Creating the project');
     await create({ ...args, ...answers }, formspree, {
       settled: (created) => {
-        // The note under it says so: no line of the spinner's own.
         if (created) {
           spinner.clear();
         } else {

@@ -102,17 +102,14 @@ const oldNextSteps: NextStep[] = [
 
 let formspree: FakeFormspree;
 
-/** The form the last create made. Its id and endpoint come from the fake. */
 const made = (): FormDetail => {
   const created = formspree.forms.at(-1);
   if (!created) throw new Error('No form was made');
   return created;
 };
 
-/** The body of the nth createForm call. */
 const createdBody = (n = 0) => formspree.sent('createForm')[n]?.[0];
 
-/** The operations called, in order. */
 const operations = () => formspree.calls.map((call) => call.operation);
 
 const jsonFile = (contents: unknown): string => {
@@ -691,7 +688,6 @@ describe('forms create, showing how to use the form', () => {
       .mock.calls.map((args) => args.join(' '))
       .join('\n');
 
-  /** Creates a form whose rules are `fields`, by way of --from. */
   const createWith = (fields: NonNullable<FormDetail['fields']>) =>
     run(create, { name: 'Contact form', from: jsonFile({ fields }) });
 
@@ -914,7 +910,6 @@ describe('forms create, asking', () => {
   };
   const CONTENTS = [EMAIL, WEBHOOK, APPS, REDIRECT, RECAPTCHA];
 
-  // Puts the accounts and projects the questions list into Formspree.
   const seed = ({
     accounts = [account],
     projects = [marketing, docs],
@@ -1617,8 +1612,6 @@ describe('forms validate', () => {
     formspree.forms = [form];
   });
 
-  // That it sends no credential is the HTTP adapter's: see
-  // test/formspree/http.test.ts.
   it('builds the submission from the name=value pairs', async () => {
     await run(validate, {
       form: 'xyzabcde',

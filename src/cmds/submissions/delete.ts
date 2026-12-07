@@ -29,10 +29,6 @@ const builder = (yargs: Argv) =>
 
 type DeleteArgs = Args<typeof builder>;
 
-/**
- * Asks which form to pick a submission from, for when --form wasn't
- * given. Resolves with undefined when there are no forms to pick from.
- */
 const pickForm = async (formspree: Formspree): Promise<string | undefined> => {
   const listed = await formspree.listForms();
 

@@ -48,10 +48,6 @@ interface Target {
 const count = (items: readonly unknown[]): string =>
   items.length === 1 ? '1 form' : `${items.length} forms`;
 
-/**
- * Asks which project to delete, for when no id was given. Resolves with
- * undefined when there are none to pick from.
- */
 const pick = async (formspree: Formspree): Promise<Target | undefined> => {
   const listed = await formspree.listProjects();
 
@@ -76,13 +72,7 @@ const named = async (formspree: Formspree, id: string): Promise<Target> => {
   return { id, title: found ? projects.line(found.project) : id };
 };
 
-/**
- * Asks Formspree to delete the project. Resolves with null once it's
- * deleted, or with the refusal when the project still has forms, or has
- * deleted forms that are still being removed: that one is the caller's
- * to handle. Any other failure rejects.
- */
-const send = async (
+const refusalToDelete = async (
   formspree: Formspree,
   id: string,
 ): Promise<Refused | null> => {
@@ -99,7 +89,7 @@ const send = async (
 
 /**
  * Deletes the project, waiting while forms deleted a moment ago are still
- * being removed. Resolves as `send` does: with the refusal over its forms
+ * being removed. Resolves as `refusalToDelete` does: with the refusal over its forms
  * when the wait runs out, or when the project has forms that aren't
  * deleted.
  */
@@ -108,10 +98,9 @@ const remove = async (
   id: string,
 ): Promise<Refused | null> => {
   let waiting: { clear(): void } | undefined;
-  // A failure that gets reported is written where the spinner was.
   try {
     for (let attempt = 1; ; attempt += 1) {
-      const refusal = await send(formspree, id);
+      const refusal = await refusalToDelete(formspree, id);
       if (!refusal?.retryable || attempt === ATTEMPTS) return refusal;
       waiting ??= spinner.start('Waiting for the deleted forms to be removed');
       await sleep(PAUSE);
@@ -257,9 +246,8 @@ const handler = v1.run(async (args: DeleteArgs, formspree) => {
     // The API only deletes an empty project, so its forms go first. But
     // no form goes unless the project can: asking for the delete now gets
     // a login or key that may not delete it refused while the forms are
-    // all still there. Anything but the refusal over its forms is the
-    // delete itself: the forms went between being listed and now.
-    if (!(await send(formspree, target.id))) {
+    // all still there.
+    if (!(await refusalToDelete(formspree, target.id))) {
       report(args, target, deleted);
       return;
     }

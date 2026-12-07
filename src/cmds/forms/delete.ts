@@ -29,10 +29,6 @@ interface Target {
   title: string;
 }
 
-/**
- * Asks which form to delete, for when no id was given. Resolves with
- * undefined when there are none to pick from.
- */
 const pick = async (
   args: DeleteArgs,
   formspree: Formspree,

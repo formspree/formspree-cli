@@ -44,10 +44,6 @@ const sleep = (ms: number): Promise<void> =>
 const checkCommand = (id: string): string =>
   `formspree submissions export --id ${id}`;
 
-/**
- * Asks after the export until it's no longer pending, or until it has
- * been asked about POLL_ATTEMPTS times.
- */
 const finish = async (
   formspree: Formspree,
   started: SubmissionExport,
@@ -55,7 +51,6 @@ const finish = async (
   const waiting = spinner.start('Exporting the submissions');
   let current = started;
 
-  // A failure that gets reported is written where the spinner was.
   try {
     for (let i = 0; i < POLL_ATTEMPTS && current.status === 'pending'; i++) {
       await sleep(POLL_INTERVAL);

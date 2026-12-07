@@ -27,7 +27,6 @@ const API = 'https://formspree.io/api/v1';
 
 export type Operation = keyof Formspree;
 
-/** The problem Formspree answers with for an id it has nothing under. */
 export const notFound = {
   type: 'https://help.formspree.io/problems/not-found',
   title: 'Not found',
@@ -36,7 +35,6 @@ export const notFound = {
   retryable: false,
 };
 
-/** The problem Formspree answers with for a project that still has forms. */
 export const projectNotEmpty = {
   type: 'https://help.formspree.io/problems/project-not-empty',
   title: 'Project not empty',
@@ -53,11 +51,7 @@ const summary = ({
   ...rest
 }: FormDetail): FormSummary => rest;
 
-/**
- * An action as Formspree reports it once it's saved: an email address
- * waits to be verified and an app to be connected.
- */
-const reported = (action: ActionInput): FormAction => {
+const saved = (action: ActionInput): FormAction => {
   if ('app' in action) return { app: action.app, status: 'needs_connection' };
   if (action.type === 'email') {
     return {
@@ -69,18 +63,6 @@ const reported = (action: ActionInput): FormAction => {
   return { type: action.type, status: 'active' };
 };
 
-/**
- * Formspree in memory, for command tests: the Formspree port over records
- * a test puts in and reads back. It answers as the API does: lists narrow
- * to their account, project or form, submissions come newest first a page
- * at a time, an id it has nothing under is refused with a 404, and a
- * project with forms in it can't be deleted. It changes a record by
- * replacing it, so the objects a test puts in stay as they were.
- *
- * What a test can't put in a record, it scripts: `fail` for a refusal or
- * an error, `progress` for an export that finishes, `validation` for what
- * a submission check finds.
- */
 export class FakeFormspree implements Formspree {
   accounts: Account[] = [
     { id: 'acct_aaaaaaaaaaaaaaaaaaaa', name: null, kind: 'personal' },
@@ -90,25 +72,16 @@ export class FakeFormspree implements Formspree {
   submissions: Submission[] = [];
   exports: SubmissionExport[] = [];
 
-  /** The next steps Formspree adds to a form or project it answers with. */
   nextSteps: NextStep[] | undefined;
-  /** What a check of a submission finds. */
   validation: ValidationResult = { valid: true, errors: [] };
-  /** What each check on an export finds, in turn. */
   progress: Partial<SubmissionExport>[] = [];
 
-  /** Every operation called, in order, without trailing undefined arguments. */
   readonly calls: { operation: Operation; args: unknown[] }[] = [];
 
   #failures: { operation: Operation; error: Error; id?: string }[] = [];
   #replays = new Map<string, unknown>();
   #made = 0;
 
-  /**
-   * Makes the next call to `operation` reject with `error`, or the next
-   * `times` calls. With `id`, only calls for that id count. After that,
-   * the operation answers as usual again.
-   */
   fail(
     operation: Operation,
     error: Error,
@@ -119,7 +92,6 @@ export class FakeFormspree implements Formspree {
     }
   }
 
-  /** The arguments of each call to `operation`, in order. */
   sent(operation: Operation): unknown[][] {
     return this.calls
       .filter((call) => call.operation === operation)
@@ -305,7 +277,6 @@ export class FakeFormspree implements Formspree {
     return { export: structuredClone(checked) };
   }
 
-  /** Records the call, then fails it if a test said to. */
   #call(operation: Operation, ...args: unknown[]): void {
     while (args.length && args.at(-1) === undefined) args.pop();
     this.calls.push({ operation, args: structuredClone(args) });
@@ -317,14 +288,12 @@ export class FakeFormspree implements Formspree {
     throw failure.error;
   }
 
-  /** A copy of a form or project, with the next steps a test set. */
   #answer<T extends object>(body: T): T & { next_steps?: NextStep[] } {
     return structuredClone(
       this.nextSteps ? { ...body, next_steps: this.nextSteps } : body,
     );
   }
 
-  /** The first create's answer again for a reused Idempotency-Key. */
   #idempotent<T>(
     operation: Operation,
     options: Idempotent | undefined,
@@ -358,7 +327,6 @@ export class FakeFormspree implements Formspree {
     return project;
   }
 
-  /** The form with what `body` sets. */
   #changed(form: FormDetail, body: FormBody): FormDetail {
     const { name, key, fields, captcha, actions } = body;
     return {
@@ -367,7 +335,7 @@ export class FakeFormspree implements Formspree {
       ...(key !== undefined ? { key } : {}),
       ...(fields !== undefined ? { fields } : {}),
       ...(captcha !== undefined ? { captcha } : {}),
-      ...(actions !== undefined ? { actions: actions.map(reported) } : {}),
+      ...(actions !== undefined ? { actions: actions.map(saved) } : {}),
     };
   }
 
@@ -377,7 +345,6 @@ export class FakeFormspree implements Formspree {
     return project;
   }
 
-  /** A form by its id or its hashid. */
   #form(id: string): FormDetail {
     const form = this.forms.find((f) => f.id === id || f.hashid === id);
     if (!form) throw new Refused(404, notFound);
@@ -391,10 +358,6 @@ export class FakeFormspree implements Formspree {
   }
 }
 
-/**
- * Puts a new FakeFormspree behind every command the test runs, and
- * returns it. Call it in `beforeEach`, so no test sees another's records.
- */
 export const fakeFormspree = (): FakeFormspree => {
   const fake = new FakeFormspree();
   v1.connectWith(() => fake);

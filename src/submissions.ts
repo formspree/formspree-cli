@@ -114,7 +114,6 @@ const showPage = (submissions: readonly Submission[]): void => {
   console.log('');
 };
 
-/** Which page of a form's submissions to ask for. */
 export type PageOptions = Omit<SubmissionsQuery, 'form'>;
 
 /** Refuses a page size the API would refuse. */

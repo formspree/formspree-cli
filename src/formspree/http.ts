@@ -2,39 +2,26 @@ import * as api from '../api.ts';
 import type { ApiRequest, ApiResponse } from '../api.ts';
 import * as failure from '../failure.ts';
 import type { Formspree, Idempotent } from '../formspree.ts';
-import { Refused, RequestFailed, Stopped } from '../formspree.ts';
+import { Refused, RequestFailed, AlreadyReported } from '../formspree.ts';
 import { logIn } from '../login.ts';
 import * as messages from '../messages.ts';
 import * as oauth from '../oauth.ts';
 import * as prompt from '../prompt.ts';
 
-/** What the HTTP adapter needs from the command line. */
 export interface ConnectArgs {
   key?: string | undefined;
   json?: boolean | undefined;
 }
 
-/** A path segment for an id the user typed. */
 const segment = (id: string): string => encodeURIComponent(id);
 
 const idempotencyHeaders = ({ idempotencyKey }: Idempotent = {}):
   Record<string, string> | undefined =>
   idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined;
 
-/**
- * Whether the response repeats an earlier request with the same
- * Idempotency-Key, so nothing new was created.
- */
 const replayed = (response: ApiResponse): boolean =>
   String(response.headers?.['idempotent-replayed']).toLowerCase() === 'true';
 
-/**
- * Offers to log in, for a command that found no login it can use, then
- * logs in. Resolves with true once there's a login to send the request
- * with, and with false when it's not the place to ask: with --json, off a
- * terminal, or on a server the CLI has no client id for. A login that's
- * turned down, or that fails, ends the command.
- */
 const offerLogin = async (
   args: ConnectArgs,
   error: api.LoginRequired,
@@ -49,27 +36,15 @@ const offerLogin = async (
   if (!agreed) {
     messages.loginRequired(error.message);
     process.exitCode = failure.EXIT.auth;
-    throw new Stopped();
+    throw new AlreadyReported();
   }
 
-  // On stderr, with the question: stdout is the command's own output.
   if (!(await logIn({ endpoint, clientId, stderr: true }))) {
-    throw new Stopped();
+    throw new AlreadyReported();
   }
   return true;
 };
 
-/**
- * The Formspree port over HTTP, for one command: it sends each request
- * with the API key or the stored login, refreshing the login when it has
- * expired.
- *
- * The command's first request, and only that one, offers to log in when
- * it finds no login it can use, then is sent again. By the time a spinner
- * runs, the first request is over, so the question never lands under one.
- * `offerLogin: false` is for a command whose answer is whether there's a
- * login.
- */
 export const connect = (
   args: ConnectArgs,
   { offerLogin: offers = true }: { offerLogin?: boolean } = {},
@@ -106,7 +81,7 @@ export const connect = (
       if (
         error instanceof api.LoginRequired ||
         error instanceof api.InvalidKey ||
-        error instanceof Stopped ||
+        error instanceof AlreadyReported ||
         error instanceof prompt.Cancelled
       ) {
         throw error;

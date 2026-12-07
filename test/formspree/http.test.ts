@@ -7,7 +7,7 @@ import {
   optional,
   Refused,
   RequestFailed,
-  Stopped,
+  AlreadyReported,
 } from '../../src/formspree.ts';
 import { connect } from '../../src/formspree/http.ts';
 import { Cancelled } from '../../src/prompt.ts';
@@ -428,10 +428,6 @@ describe('a command that finds no login, in a terminal', () => {
   const LINK = 'https://formspree.io/device?user_code=WDJB-MJHT';
   const listed = { projects: [project] };
 
-  /**
-   * Answers the login's requests: the device code, then each poll for a
-   * token with `token`. A refresh of a stored login is refused.
-   */
   const serveLogin = (token = () => tokenResponse()) => {
     post.mockImplementation((url, body) => {
       if (url.endsWith('/oauth/device')) return deviceResponse();
@@ -487,7 +483,6 @@ describe('a command that finds no login, in a terminal', () => {
     await connect({}).listProjects();
 
     expect(browser.open).toHaveBeenCalledWith(LINK);
-    // The login talks on stderr here, so that's the terminal that's checked.
     expect(browser.available).toHaveBeenCalledWith(process.stderr);
   });
 
@@ -496,7 +491,7 @@ describe('a command that finds no login, in a terminal', () => {
     serveLogin();
     answerPrompts([false]);
 
-    await expect(connect({}).listProjects()).rejects.toThrow(Stopped);
+    await expect(connect({}).listProjects()).rejects.toThrow(AlreadyReported);
 
     expect(post).not.toHaveBeenCalled();
     expect(request).not.toHaveBeenCalled();
@@ -521,7 +516,7 @@ describe('a command that finds no login, in a terminal', () => {
     serveLogin(() => oauthError('access_denied'));
     answerPrompts([true]);
 
-    await expect(connect({}).listProjects()).rejects.toThrow(Stopped);
+    await expect(connect({}).listProjects()).rejects.toThrow(AlreadyReported);
 
     expect(request).not.toHaveBeenCalled();
     expect(output(console.error)).toContain('Login was denied in the browser');
@@ -530,7 +525,6 @@ describe('a command that finds no login, in a terminal', () => {
 
   it('offers again for a login that has expired or was revoked', async () => {
     login(credentialsFile);
-    // The stored token is refused, and so is refreshing it.
     request.mockImplementation((config) =>
       config.headers.Authorization === 'Bearer fso_access_0'
         ? response(401, problem(401, 'Token expired.'))
@@ -566,13 +560,12 @@ describe('a command that finds no login, in a terminal', () => {
     answerPrompts([false]);
 
     await expect(optional(connect({}).getProject(project.id))).rejects.toThrow(
-      Stopped,
+      AlreadyReported,
     );
   });
 
   it('asks on the first request only', async () => {
     login(credentialsFile);
-    // The first request goes through; then the login is revoked.
     let sent = 0;
     request.mockImplementation(() =>
       sent++ === 0

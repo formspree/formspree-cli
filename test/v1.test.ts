@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Stopped } from '../src/formspree.ts';
+import { AlreadyReported } from '../src/formspree.ts';
 import * as v1 from '../src/v1.ts';
 import {
   oauthError,
@@ -11,7 +11,6 @@ import { answer, login, post, problem, request } from './helpers/v1.ts';
 
 vi.mock('axios');
 
-/** A command that asks Formspree for its projects and prints nothing. */
 const listProjects = v1.run<v1.CommonArgs>(async (_args, formspree) => {
   await formspree.listProjects();
 });
@@ -35,7 +34,7 @@ afterEach(() => {
 describe('a command that was stopped', () => {
   it('ends with exit code 1', async () => {
     await v1.run(async () => {
-      throw new Stopped();
+      throw new AlreadyReported();
     })({});
 
     expect(process.exitCode).toBe(1);
@@ -44,7 +43,7 @@ describe('a command that was stopped', () => {
   it('keeps the exit code that whatever stopped it set', async () => {
     await v1.run(async () => {
       process.exitCode = 4;
-      throw new Stopped();
+      throw new AlreadyReported();
     })({});
 
     expect(process.exitCode).toBe(4);
@@ -130,7 +129,6 @@ describe('a command with no login it can use', () => {
 
     await listProjects({ key: 'fsk_revoked', json: true });
 
-    // The CLI's own failure, in the shape of the API's problems.
     expect(JSON.parse(output(console.log))).toEqual({
       ok: false,
       error: { code: 'INVALID_KEY', message: 'The API key was not accepted' },
@@ -155,7 +153,6 @@ describe('a command with no login it can use', () => {
       code: 'NOT_LOGGED_IN',
       message: 'Not logged in',
     });
-    // The login it points at is the one an agent can hand to a person.
     expect(printed.next_steps[0].command).toBe('formspree login --json');
     expect(printed.next_steps[1].step).toBe('or_use_key');
     expect(console.error).not.toHaveBeenCalled();
@@ -177,7 +174,6 @@ describe('a command whose request gets no answer', () => {
     const printed = JSON.parse(output(console.log));
     expect(printed.error.code).toBe('REQUEST_FAILED');
     expect(printed.detail).toContain('ECONNREFUSED');
-    // Nothing reached the API: the same command can be tried again.
     expect(printed.retryable).toBe(true);
     expect(process.exitCode).toBe(1);
   });

@@ -129,14 +129,12 @@ const handler = v1.run(async (args: CreateArgs, formspree) => {
     spinner.start('Creating the form');
     await create({ ...args, ...answers }, formspree, {
       settled: (created) => {
-        // The note under it says so: no line of the spinner's own.
         if (created) {
           spinner.clear();
         } else {
           spinner.error('The form was not created');
         }
       },
-      // The snippet is printed outside the prompts, so it copies clean.
       close: () => p.outro('Add it to your site with the HTML below.'),
     });
   });

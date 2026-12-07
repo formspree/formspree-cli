@@ -1,11 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { output, plain } from '../helpers/oauth.ts';
 import { problem, run } from '../helpers/v1.ts';
-import {
-  fakeFormspree,
-  notFound,
-  type FakeFormspree,
-} from '../helpers/formspree.ts';
+import { fakeFormspree, type FakeFormspree } from '../helpers/formspree.ts';
 import { Refused } from '../../src/formspree.ts';
 import chalk from 'chalk';
 import type {
@@ -283,7 +279,6 @@ describe('projects get', () => {
 });
 
 describe('projects create', () => {
-  /** The one project a create made. */
   const made = (): Project => {
     expect(formspree.projects).toHaveLength(1);
     return formspree.projects[0]!;
@@ -705,11 +700,9 @@ describe('projects delete', () => {
     },
   );
 
-  /** The operations called, each with its arguments, in order. */
   const called = (): unknown[][] =>
     formspree.calls.map(({ operation, args }) => [operation, ...args]);
 
-  /** The operations that delete something. */
   const deletes = (): unknown[][] =>
     called().filter(([operation]) => String(operation).startsWith('delete'));
 
@@ -801,8 +794,6 @@ describe('projects delete', () => {
 
   it('reports a project that is not there', async () => {
     formspree.projects = [];
-    // Formspree refuses to list the forms of a project it has no id for.
-    formspree.fail('listForms', new Refused(404, notFound));
 
     await run(del, { project: 'nope', yes: true });
 
@@ -956,8 +947,6 @@ describe('projects delete', () => {
     });
 
     it('waits while the deleted forms are still being removed', async () => {
-      // The project is refused for its forms, then twice more while the
-      // deleted ones are still being removed.
       formspree.fail('deleteProject', new Refused(409, hasForms));
       formspree.fail('deleteProject', new Refused(409, stillRemoving), {
         times: 2,
@@ -977,7 +966,6 @@ describe('projects delete', () => {
     });
 
     it('reports the project as deleted when its forms went in the meantime', async () => {
-      // The forms are listed, then gone before the project is deleted.
       const listForms = formspree.listForms.bind(formspree);
       vi.spyOn(formspree, 'listForms').mockImplementation(async (query) => {
         const listed = await listForms(query);

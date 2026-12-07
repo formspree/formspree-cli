@@ -50,7 +50,6 @@ const bob = submission('sub_2pbfeqrs7zzby', {
   message: 'Hi',
 });
 
-/** The form the submissions came to. */
 const form: FormDetail = {
   id: FORM,
   name: 'Contact form',
@@ -60,7 +59,6 @@ const form: FormDetail = {
   key: null,
 };
 
-/** n more submissions, to fill a page or a count. */
 const many = (n: number): Submission[] =>
   Array.from({ length: n }, (_, i) => submission(`sub_many${i}`));
 
@@ -627,7 +625,6 @@ describe('submissions export', () => {
   const FILE = 'https://files.example/export.csv';
   const defaults = { form: FORM, format: 'json' as const, wait: true };
 
-  /** The export the fake started, whose id it made. */
   const started = (): SubmissionExport => {
     const [made] = formspree.exports;
     if (!made) throw new Error('No export was started');
