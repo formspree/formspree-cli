@@ -1,15 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { useTempConfigDir, output, plain, response } from '../helpers/oauth.ts';
-import type { Account, NextStep, Project } from '../../src/types.ts';
-import {
-  login,
-  answer,
-  requests,
-  headers,
-  problem,
-  run,
-  request,
-} from '../helpers/v1.ts';
+import { output, plain } from '../helpers/oauth.ts';
+import type {
+  Account,
+  FormDetail,
+  NextStep,
+  Project,
+} from '../../src/types.ts';
+import * as api from '../../src/api.ts';
+import { Refused } from '../../src/formspree.ts';
+import { problem, run } from '../helpers/v1.ts';
+import { fakeFormspree, type FakeFormspree } from '../helpers/formspree.ts';
 import { CTRL_C, setTTY, unsetTTY, answerPrompts } from '../helpers/clack.ts';
 import { bannerAt } from '../helpers/banner.ts';
 import chalk from 'chalk';
@@ -27,7 +27,6 @@ import { command as validate } from '../../src/cmds/forms/validate.ts';
 /** A project as the tests list it: only what the questions read. */
 type ListedProject = Pick<Project, 'id' | 'name'> & { account_id?: string };
 
-vi.mock('axios');
 vi.mock('@clack/prompts', () => import('../helpers/clack.ts'));
 
 const summary = {
@@ -48,7 +47,7 @@ const summary = {
   },
 };
 
-const form = {
+const form: FormDetail = {
   ...summary,
   fields: { email: { type: 'email', required: true } },
   captcha: null,
@@ -101,7 +100,20 @@ const oldNextSteps: NextStep[] = [
   },
 ];
 
-let credentialsFile: string;
+let formspree: FakeFormspree;
+
+/** The form the last create made. Its id and endpoint come from the fake. */
+const made = (): FormDetail => {
+  const created = formspree.forms.at(-1);
+  if (!created) throw new Error('No form was made');
+  return created;
+};
+
+/** The body of the nth createForm call. */
+const createdBody = (n = 0) => formspree.sent('createForm')[n]?.[0];
+
+/** The operations called, in order. */
+const operations = () => formspree.calls.map((call) => call.operation);
 
 const jsonFile = (contents: unknown): string => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'formspree-cli-'));
@@ -114,7 +126,7 @@ const jsonFile = (contents: unknown): string => {
 };
 
 beforeEach(() => {
-  credentialsFile = useTempConfigDir();
+  formspree = fakeFormspree();
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(console, 'error').mockImplementation(() => {});
   process.exitCode = undefined;
@@ -122,30 +134,43 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  request.mockReset();
-  delete process.env.FORMSPREE_API_KEY;
   unsetTTY();
   process.exitCode = undefined;
 });
 
+const other: FormDetail = {
+  ...form,
+  id: 'form_8kq4m7wvxh3c9',
+  name: 'Newsletter',
+  hashid: 'mnopqrst',
+  url: 'https://formspree.io/f/mnopqrst',
+  submission_url: 'https://formspree.io/f/mnopqrst',
+};
+
+const marketingProject: Project = {
+  id: 'proj_2pn3r0jq7zz0t',
+  kind: 'dashboard',
+  name: 'Marketing site',
+  timezone: null,
+  domain_whitelist: null,
+};
+
 describe('forms list', () => {
   it('lists forms in a table, under column headers', async () => {
-    login(credentialsFile);
-    const loose = {
-      ...summary,
+    const loose: FormDetail = {
+      ...form,
       id: 'form_8kq4m7wvxh3c9',
       name: null,
       hashid: 'mnopqrst',
       url: 'https://formspree.io/f/mnopqrst',
+      submission_url: 'https://formspree.io/f/mnopqrst',
       project_id: null,
     };
-    answer(200, { forms: [summary, loose], links: { self: 'x' } });
+    formspree.forms = [form, loose];
 
     await run(list, {});
 
-    expect(requests()).toEqual([
-      { method: 'get', url: 'https://formspree.io/api/v1/forms' },
-    ]);
+    expect(formspree.calls).toEqual([{ operation: 'listForms', args: [{}] }]);
     expect(output(console.log)).toBe(
       [
         '',
@@ -165,25 +190,29 @@ describe('forms list', () => {
   });
 
   it('narrows to one project with --project', async () => {
-    login(credentialsFile);
-    answer(200, { forms: [] });
+    formspree.projects = [{ ...marketingProject, id: 'proj_empty000000' }];
+    formspree.forms = [form];
 
-    await run(list, { project: 'proj_2pn3r0jq7zz0t' });
+    await run(list, { project: 'proj_empty000000' });
 
-    expect(requests()[0]?.params).toEqual({ project_id: 'proj_2pn3r0jq7zz0t' });
+    expect(formspree.calls).toEqual([
+      { operation: 'listForms', args: [{ project: 'proj_empty000000' }] },
+    ]);
     expect(output(console.log)).toContain('No forms yet');
+    expect(output(console.log)).not.toContain('Contact form');
   });
 });
 
 describe('forms get', () => {
-  it('shows the fields, captcha and each action with its status', async () => {
-    login(credentialsFile);
-    answer(200, { form });
+  beforeEach(() => {
+    formspree.forms = [form];
+  });
 
+  it('shows the fields, captcha and each action with its status', async () => {
     await run(get, { form: 'xyzabcde' });
 
-    expect(requests()).toEqual([
-      { method: 'get', url: 'https://formspree.io/api/v1/forms/xyzabcde' },
+    expect(formspree.calls).toEqual([
+      { operation: 'getForm', args: ['xyzabcde'] },
     ]);
     const shown = output(console.log);
     expect(shown).toContain('Contact form (form_2pn3z4prqzza1)');
@@ -202,26 +231,22 @@ describe('forms get', () => {
   // The form's id names it everywhere but a site's code, which needs the
   // hashid. So both are shown, and either one finds the form.
   it('takes the form id and shows the hashid beside it', async () => {
-    login(credentialsFile);
-    answer(200, { form });
-
     await run(get, { form: 'form_2pn3z4prqzza1' });
 
-    expect(requests()).toEqual([
-      {
-        method: 'get',
-        url: 'https://formspree.io/api/v1/forms/form_2pn3z4prqzza1',
-      },
+    expect(formspree.calls).toEqual([
+      { operation: 'getForm', args: ['form_2pn3z4prqzza1'] },
     ]);
     expect(output(console.log)).toMatch(/^ {2}Hashid {2,}xyzabcde$/m);
   });
 });
 
 describe('forms create', () => {
-  it('builds the body from the flags', async () => {
-    login(credentialsFile);
-    answer(200, { form, next_steps: nextSteps });
+  beforeEach(() => {
+    formspree.projects = [marketingProject];
+    formspree.nextSteps = nextSteps;
+  });
 
+  it('builds the body from the flags', async () => {
     await run(create, {
       name: 'Contact form',
       project: 'proj_2pn3r0jq7zz0t',
@@ -234,11 +259,9 @@ describe('forms create', () => {
       idempotencyKey: 'deploy-42',
     });
 
-    expect(requests()).toEqual([
-      {
-        method: 'post',
-        url: 'https://formspree.io/api/v1/forms',
-        data: {
+    expect(formspree.sent('createForm')).toEqual([
+      [
+        {
           name: 'Contact form',
           key: 'contact',
           redirect: 'https://acme.example/thanks',
@@ -253,14 +276,20 @@ describe('forms create', () => {
           ],
           project_id: 'proj_2pn3r0jq7zz0t',
         },
-      },
+        { idempotencyKey: 'deploy-42' },
+      ],
     ]);
-    expect(headers()['Idempotency-Key']).toBe('deploy-42');
+    expect(made()).toMatchObject({
+      name: 'Contact form',
+      key: 'contact',
+      project_id: 'proj_2pn3r0jq7zz0t',
+    });
   });
 
   it('names a project and account, and turns reCAPTCHA on', async () => {
-    login(credentialsFile);
-    answer(200, { form, next_steps: nextSteps });
+    formspree.accounts = [
+      { id: 'acct_7d3f9a2c8e1b4f6a0c55', name: 'Acme Agency', kind: 'team' },
+    ];
 
     await run(create, {
       projectName: 'Marketing site',
@@ -269,7 +298,7 @@ describe('forms create', () => {
       recaptcha: true,
     });
 
-    expect(requests()[0]?.data).toEqual({
+    expect(createdBody()).toEqual({
       captcha: { type: 'recaptcha' },
       actions: [{ type: 'email', to: ['team@acme.example'] }],
       project: 'Marketing site',
@@ -278,16 +307,15 @@ describe('forms create', () => {
   });
 
   it('shows the endpoint and what is left to do', async () => {
-    login(credentialsFile);
-    answer(200, { form, next_steps: nextSteps });
     const { framed } = answerPrompts();
 
-    await run(create, { name: 'Contact form' });
+    await run(create, { name: 'Contact form', email: ['team@acme.example'] });
 
+    const { id, url } = made();
     // One note says it was created, over its details, and what's left
     // is in a box. The HTML between them has nothing around it.
     expect(framed.map(({ kind, title }) => `${kind}: ${title}`)).toEqual([
-      'note: Form created: Contact form (form_2pn3z4prqzza1)',
+      `note: Form created: Contact form (${id})`,
       'box: Next steps',
     ]);
     expect(framed.every((drawn) => !drawn.stderr)).toBe(true);
@@ -295,9 +323,11 @@ describe('forms create', () => {
 
     const [details, steps] = framed;
     expect(details?.message).toMatch(
-      /^Submit to {2}https:\/\/formspree\.io\/f\/xyzabcde$/m,
+      new RegExp(`^Submit to {2}${url.replaceAll('.', '\\.')}$`, 'm'),
     );
-    expect(details?.message).toContain('pending verification');
+    expect(details?.message).toContain(
+      'email to team@acme.example · pending verification',
+    );
     // Off a set of questions, the note stands on its own.
     expect(details?.guide).toBe(false);
     expect(steps?.message).toBe(
@@ -307,8 +337,7 @@ describe('forms create', () => {
   });
 
   it('prints the same steps from a server that sends the old shape', async () => {
-    login(credentialsFile);
-    answer(200, { form, next_steps: oldNextSteps });
+    formspree.nextSteps = oldNextSteps;
     const { framed } = answerPrompts();
 
     await run(create, { name: 'Contact form' });
@@ -316,7 +345,7 @@ describe('forms create', () => {
     // The step the snippet covers is left out, and the user's is printed
     // with its link, as they are from the new shape.
     expect(framed.map(({ kind, title }) => `${kind}: ${title}`)).toEqual([
-      'note: Form created: Contact form (form_2pn3z4prqzza1)',
+      `note: Form created: Contact form (${made().id})`,
       'box: Next steps',
     ]);
     expect(framed[1]?.message).toBe(
@@ -330,22 +359,19 @@ describe('forms create', () => {
 
   it('prints the form as plain text when the output is piped', async () => {
     vi.stubEnv('FORCE_COLOR', '0');
-    login(credentialsFile);
-    answer(200, { form, next_steps: nextSteps });
     const { framed } = answerPrompts();
 
     await run(create, { name: 'Contact form' });
     vi.unstubAllEnvs();
 
     // Nothing is framed: no note, no box.
+    const { id, url } = made();
     expect(framed).toEqual([]);
     const shown = output(console.log).split('\n');
-    expect(shown[0]).toBe('✔ Form created: Contact form (form_2pn3z4prqzza1)');
+    expect(shown[0]).toBe(`✔ Form created: Contact form (${id})`);
     expect(shown).toContain('  Next steps:');
     expect(shown).toContain(`  - ${VERIFY}`);
-    expect(output(console.log)).toMatch(
-      /^ {2}Submit to {2}https:\/\/formspree\.io\/f\/xyzabcde$/m,
-    );
+    expect(output(console.log)).toContain(`  Submit to  ${url}`);
   });
 
   describe("the new form's id", () => {
@@ -358,23 +384,21 @@ describe('forms create', () => {
         .join('\n');
 
     it('is printed in the Formspree red, as the banner is', async () => {
-      login(credentialsFile);
-      answer(200, { form, next_steps: nextSteps });
       answerPrompts();
 
       await run(create, { name: 'Contact form' });
 
-      expect(raw()).toContain(`${RED}form_2pn3z4prqzza1`);
+      const { id } = made();
+      expect(raw()).toContain(`${RED}${id}`);
       expect(log.banner()).toContain(`${RED}█`);
       // Still the same words.
       expect(output(console.log)).toContain(
-        'Form created: Contact form (form_2pn3z4prqzza1)',
+        `Form created: Contact form (${id})`,
       );
     });
 
     it('is left gray where the form is only listed', async () => {
-      login(credentialsFile);
-      answer(200, { forms: [summary] });
+      formspree.forms = [form];
 
       await run(list, {});
 
@@ -384,8 +408,6 @@ describe('forms create', () => {
   });
 
   it('takes the form from --from, with flags set over it', async () => {
-    login(credentialsFile);
-    answer(200, { form, next_steps: nextSteps });
     const from = jsonFile({
       name: 'From the file',
       fields: { email: { type: 'email', required: true } },
@@ -408,7 +430,7 @@ describe('forms create', () => {
       app: ['mailchimp'],
     });
 
-    expect(requests()[0]?.data).toEqual({
+    expect(createdBody()).toEqual({
       name: 'From the flag',
       fields: { email: { type: 'email', required: true } },
       actions: [
@@ -429,22 +451,22 @@ describe('forms create', () => {
     ['{"name": ', 'is not valid JSON'],
     ['["a form"]', 'must hold a JSON object'],
   ])('refuses a --from file holding %s', async (contents, reason) => {
-    login(credentialsFile);
-
     await run(create, { from: jsonFile(contents) });
 
-    expect(request).not.toHaveBeenCalled();
+    expect(formspree.calls).toEqual([]);
     expect(output(console.error)).toContain(reason);
     expect(process.exitCode).toBe(2);
   });
 
   it("sends on entries in a file's actions that are not actions, beside a flag's", async () => {
-    login(credentialsFile);
-    answer(
-      422,
-      problem(422, 'Fix the fields listed in errors and try again.', {
-        errors: [{ path: 'actions.0', message: 'Not an action.' }],
-      }),
+    formspree.fail(
+      'createForm',
+      new Refused(
+        422,
+        problem(422, 'Fix the fields listed in errors and try again.', {
+          errors: [{ path: 'actions.0', message: 'Not an action.' }],
+        }),
+      ),
     );
     const from = jsonFile({
       actions: [null, 'nope', 5, { type: 'email', to: 'file@acme.example' }],
@@ -454,7 +476,7 @@ describe('forms create', () => {
 
     // The flag replaces the file's email action. What isn't an action is
     // of no kind, so it's left for the API to refuse, not tripped over.
-    expect(requests()[0]?.data).toEqual({
+    expect(createdBody()).toEqual({
       actions: [null, 'nope', 5, { type: 'email', to: ['flag@acme.example'] }],
     });
     expect(JSON.parse(output(console.log)).errors).toEqual([
@@ -464,13 +486,11 @@ describe('forms create', () => {
   });
 
   it("leaves a file's action with no usable type where it is", async () => {
-    login(credentialsFile);
-    answer(200, { form, next_steps: nextSteps });
     const from = jsonFile({ actions: [{ type: 7 }, { to: 'x@acme.example' }] });
 
     await run(create, { from, webhook: 'https://hooks.example/formspree' });
 
-    expect(requests()[0]?.data).toEqual({
+    expect(createdBody()).toEqual({
       actions: [
         { type: 7 },
         { to: 'x@acme.example' },
@@ -480,11 +500,9 @@ describe('forms create', () => {
   });
 
   it('refuses a --from file that is not there', async () => {
-    login(credentialsFile);
-
     await run(create, { from: '/nowhere/form.json' });
 
-    expect(request).not.toHaveBeenCalled();
+    expect(formspree.calls).toEqual([]);
     expect(output(console.error)).toContain(
       '/nowhere/form.json could not be read',
     );
@@ -492,20 +510,22 @@ describe('forms create', () => {
   });
 
   it('lists what to fix in a body the server refuses', async () => {
-    login(credentialsFile);
-    answer(
-      422,
-      problem(422, 'Fix the fields listed in errors and try again.', {
-        errors: [
-          {
-            path: 'actions.0.app',
-            message: 'Use one of the apps in allowed.',
-            allowed: ['mailchimp', 'slack'],
-          },
-          { path: '', message: 'Send project_id or project, not both.' },
-        ],
-        example: { name: 'Contact form' },
-      }),
+    formspree.fail(
+      'createForm',
+      new Refused(
+        422,
+        problem(422, 'Fix the fields listed in errors and try again.', {
+          errors: [
+            {
+              path: 'actions.0.app',
+              message: 'Use one of the apps in allowed.',
+              allowed: ['mailchimp', 'slack'],
+            },
+            { path: '', message: 'Send project_id or project, not both.' },
+          ],
+          example: { name: 'Contact form' },
+        }),
+      ),
     );
 
     await run(create, { app: ['fax'] });
@@ -522,11 +542,10 @@ describe('forms create', () => {
   });
 
   it('prints a refusal as JSON with --json, and still fails', async () => {
-    login(credentialsFile);
     const refusal = problem(422, 'Fix the fields listed in errors.', {
       errors: [{ path: 'key', message: 'Another form has this key.' }],
     });
-    answer(422, refusal);
+    formspree.fail('createForm', new Refused(422, refusal));
 
     await run(create, { formKey: 'contact', json: true });
 
@@ -536,20 +555,22 @@ describe('forms create', () => {
   });
 
   it('links to the plans when the plan does not include something', async () => {
-    login(credentialsFile);
-    answer(
-      403,
-      problem(403, "The account's plan doesn't include a custom redirect.", {
-        next_steps: [
-          {
-            step: 'upgrade_plan',
-            title: 'Upgrade the plan',
-            actor: 'user',
-            detail: 'Compare plans and upgrade in the dashboard.',
-            url: 'https://formspree.io/plans',
-          },
-        ],
-      }),
+    formspree.fail(
+      'createForm',
+      new Refused(
+        403,
+        problem(403, "The account's plan doesn't include a custom redirect.", {
+          next_steps: [
+            {
+              step: 'upgrade_plan',
+              title: 'Upgrade the plan',
+              actor: 'user',
+              detail: 'Compare plans and upgrade in the dashboard.',
+              url: 'https://formspree.io/plans',
+            },
+          ],
+        }),
+      ),
     );
 
     const { framed } = answerPrompts();
@@ -576,19 +597,21 @@ describe('forms create', () => {
   });
 
   it('links to the plans from a server that sends the old shape', async () => {
-    login(credentialsFile);
-    answer(
-      403,
-      problem(403, "The account's plan doesn't include a custom redirect.", {
-        // Before formspree-server#2338 this step's name was a sentence.
-        next_steps: [
-          {
-            step: 'Ask the user to upgrade',
-            detail: 'They can compare plans and upgrade in the dashboard.',
-            url: 'https://formspree.io/plans',
-          },
-        ],
-      }),
+    formspree.fail(
+      'createForm',
+      new Refused(
+        403,
+        problem(403, "The account's plan doesn't include a custom redirect.", {
+          // Before formspree-server#2338 this step's name was a sentence.
+          next_steps: [
+            {
+              step: 'Ask the user to upgrade',
+              detail: 'They can compare plans and upgrade in the dashboard.',
+              url: 'https://formspree.io/plans',
+            },
+          ],
+        }),
+      ),
     );
 
     const { framed } = answerPrompts();
@@ -606,24 +629,26 @@ describe('forms create', () => {
   });
 
   it("leaves an agent's step out of an error", async () => {
-    login(credentialsFile);
-    answer(
-      422,
-      problem(422, 'project_id is not a project id.', {
-        next_steps: [
-          {
-            step: 'list_projects',
-            title: 'List the projects this key can see',
-            actor: 'agent',
-            detail: 'The list has every id you can use.',
-            operation: {
-              id: 'listProjects',
-              method: 'GET',
-              href: 'https://formspree.io/api/v1/projects',
+    formspree.fail(
+      'createForm',
+      new Refused(
+        422,
+        problem(422, 'project_id is not a project id.', {
+          next_steps: [
+            {
+              step: 'list_projects',
+              title: 'List the projects this key can see',
+              actor: 'agent',
+              detail: 'The list has every id you can use.',
+              operation: {
+                id: 'listProjects',
+                method: 'GET',
+                href: 'https://formspree.io/api/v1/projects',
+              },
             },
-          },
-        ],
-      }),
+          ],
+        }),
+      ),
     );
 
     const { framed } = answerPrompts();
@@ -640,10 +665,10 @@ describe('forms create', () => {
 });
 
 describe('forms create, showing how to use the form', () => {
-  const WEBSITE_SNIPPET = [
+  const websiteSnippet = (url: string) => [
     '<!-- modify this form HTML and place wherever you want your form -->',
     '<form',
-    '  action="https://formspree.io/f/xyzabcde"',
+    `  action="${url}"`,
     '  method="POST"',
     '>',
     '  <label>',
@@ -666,46 +691,37 @@ describe('forms create, showing how to use the form', () => {
       .mock.calls.map((args) => args.join(' '))
       .join('\n');
 
-  beforeEach(() => login(credentialsFile));
+  /** Creates a form whose rules are `fields`, by way of --from. */
+  const createWith = (fields: NonNullable<FormDetail['fields']>) =>
+    run(create, { name: 'Contact form', from: jsonFile({ fields }) });
+
+  beforeEach(() => {
+    formspree.nextSteps = nextSteps;
+  });
 
   it("prints the dashboard's HTML snippet for a form with no field rules", async () => {
-    answer(200, { form: { ...form, fields: {} }, next_steps: nextSteps });
     const { framed } = answerPrompts();
 
     await run(create, { name: 'Contact form' });
 
     expect(output(console.log)).toContain(
-      WEBSITE_SNIPPET.map((line) => `  ${line}`).join('\n'),
+      websiteSnippet(made().url)
+        .map((line) => `  ${line}`)
+        .join('\n'),
     );
     // Nothing is drawn around it, so it copies out of the terminal clean.
     expect(framed.some((drawn) => drawn.message.includes('<form'))).toBe(false);
   });
 
   it('links to the code examples in the dashboard', async () => {
-    answer(200, { form, next_steps: nextSteps });
-
     await run(create, { name: 'Contact form' });
 
-    expect(output(console.log)).toMatch(
-      /Code examples\s+https:\/\/formspree\.io\/forms\/xyzabcde\/integration/,
-    );
-  });
-
-  it('works the link out from the endpoint when the form has no links', async () => {
-    const { links, ...bare } = form;
-    answer(200, { form: bare, next_steps: nextSteps });
-
-    await run(create, { name: 'Contact form' });
-
-    expect(links.dashboard).toBe('https://formspree.io/forms/xyzabcde');
-    expect(output(console.log)).toContain(
-      'https://formspree.io/forms/xyzabcde/integration',
-    );
+    const shown = output(console.log);
+    const examples = `${made().links?.dashboard}/integration`;
+    expect(shown).toContain(`Code examples  ${examples}`);
   });
 
   it('leaves out the step the snippet already covers', async () => {
-    answer(200, { form, next_steps: nextSteps });
-
     await run(create, { name: 'Contact form' });
 
     const shown = output(console.log);
@@ -714,18 +730,18 @@ describe('forms create, showing how to use the form', () => {
   });
 
   it('prints no next steps when wiring the endpoint was the only one', async () => {
-    answer(200, { form, next_steps: [nextSteps[0]] });
+    formspree.nextSteps = [nextSteps[0]!];
     const { framed } = answerPrompts();
 
     await run(create, { name: 'Contact form' });
 
     expect(framed.map((drawn) => drawn.title)).toEqual([
-      'Form created: Contact form (form_2pn3z4prqzza1)',
+      `Form created: Contact form (${made().id})`,
     ]);
   });
 
   it("builds the snippet from the form's own fields when it has rules", async () => {
-    const fields = {
+    await createWith({
       name: { required: true },
       email: { type: 'email', required: true },
       age: { type: 'numeric' },
@@ -733,10 +749,7 @@ describe('forms create, showing how to use the form', () => {
       site: { type: 'url' },
       cv: { type: 'file' },
       message: { required: true },
-    };
-    answer(200, { form: { ...form, fields }, next_steps: nextSteps });
-
-    await run(create, { name: 'Contact form' });
+    });
 
     const shown = output(console.log);
     expect(shown).toContain('  enctype="multipart/form-data"');
@@ -755,10 +768,7 @@ describe('forms create, showing how to use the form', () => {
   });
 
   it("keeps the dashboard's email and message beside a form's own fields", async () => {
-    const fields = { phone: { required: true } };
-    answer(200, { form: { ...form, fields }, next_steps: nextSteps });
-
-    await run(create, { name: 'Contact form' });
+    await createWith({ phone: { required: true } });
 
     const shown = output(console.log);
     const order = ['name="phone" required', 'name="email"', 'name="message"'];
@@ -773,10 +783,7 @@ describe('forms create, showing how to use the form', () => {
   });
 
   it('gives the message an input of its own type when its rules name one', async () => {
-    const fields = { message: { type: 'file', required: true } };
-    answer(200, { form: { ...form, fields }, next_steps: nextSteps });
-
-    await run(create, { name: 'Contact form' });
+    await createWith({ message: { type: 'file', required: true } });
 
     const shown = output(console.log);
     // A textarea couldn't upload it.
@@ -788,10 +795,7 @@ describe('forms create, showing how to use the form', () => {
   });
 
   it('keeps the message a textarea when its rules say it is text', async () => {
-    const fields = { message: { type: 'text', required: true } };
-    answer(200, { form: { ...form, fields }, next_steps: nextSteps });
-
-    await run(create, { name: 'Contact form' });
+    await createWith({ message: { type: 'text', required: true } });
 
     expect(output(console.log)).toContain(
       '<textarea name="message" required></textarea>',
@@ -799,18 +803,13 @@ describe('forms create, showing how to use the form', () => {
   });
 
   it('adds no enctype without a file field', async () => {
-    answer(200, { form, next_steps: nextSteps });
-
-    await run(create, { name: 'Contact form' });
+    await createWith({ email: { type: 'email', required: true } });
 
     expect(output(console.log)).not.toContain('enctype');
   });
 
   it('escapes a field name that would break the HTML', async () => {
-    const fields = { 'a"b<c>&': {} };
-    answer(200, { form: { ...form, fields }, next_steps: nextSteps });
-
-    await run(create, { name: 'Contact form' });
+    await createWith({ 'a"b<c>&': {} });
 
     expect(output(console.log)).toContain(
       '<input type="text" name="a&quot;b&lt;c&gt;&amp;">',
@@ -819,35 +818,34 @@ describe('forms create, showing how to use the form', () => {
 
   it('colors the snippet without changing a character of it', async () => {
     // The tests run with colors on: see vitest.config.ts.
-    answer(200, { form: { ...form, fields: {} }, next_steps: nextSteps });
-
     await run(create, { name: 'Contact form' });
 
+    const { url } = made();
+    const snippet = websiteSnippet(url);
     const raw = colored();
     // Comments, tag names, attribute names and attribute values.
-    expect(raw).toContain(chalk.gray(WEBSITE_SNIPPET[0]));
+    expect(raw).toContain(chalk.gray(snippet[0]));
     expect(raw).toContain(`${chalk.gray('<')}${chalk.cyan('form')}`);
     expect(raw).toContain(
-      `${chalk.yellow('action')}=${chalk.green(
-        '"https://formspree.io/f/xyzabcde"',
-      )}`,
+      `${chalk.yellow('action')}=${chalk.green(`"${url}"`)}`,
     );
     expect(raw).toContain(`${chalk.gray('</')}${chalk.cyan('label')}`);
     expect(raw).toContain('\u001b[');
 
     expect(output(console.log)).toContain(
-      WEBSITE_SNIPPET.map((line) => `  ${line}`).join('\n'),
+      snippet.map((line) => `  ${line}`).join('\n'),
     );
   });
 
   it('prints no snippet with --json', async () => {
-    const body = { form, next_steps: nextSteps };
-    answer(200, body);
     const { framed } = answerPrompts();
 
     await run(create, { name: 'Contact form', json: true });
 
-    expect(JSON.parse(output(console.log))).toEqual(body);
+    expect(JSON.parse(output(console.log))).toEqual({
+      form: made(),
+      next_steps: nextSteps,
+    });
     expect(framed).toEqual([]);
   });
 });
@@ -916,36 +914,30 @@ describe('forms create, asking', () => {
   };
   const CONTENTS = [EMAIL, WEBHOOK, APPS, REDIRECT, RECAPTCHA];
 
-  // Answers the lookups the questions need, then the create.
-  const serve = ({
+  // Puts the accounts and projects the questions list into Formspree.
+  const seed = ({
     accounts = [account],
     projects = [marketing, docs],
   }: {
     accounts?: Account[];
-    projects?: ListedProject[] | null;
+    projects?: ListedProject[];
   }) => {
-    request.mockImplementation((config) => {
-      if (config.method === 'post') {
-        return response(200, { form, next_steps: nextSteps });
-      }
-      if (config.url.endsWith('/api/v1/accounts')) {
-        return response(200, { accounts });
-      }
-      return projects
-        ? response(200, { projects })
-        : response(403, problem(403, 'This key lacks projects:read.'));
-    });
+    formspree.accounts = accounts;
+    formspree.projects = projects.map((listed) => ({
+      kind: 'dashboard',
+      timezone: null,
+      domain_whitelist: null,
+      ...listed,
+    }));
   };
 
-  const created = () => requests().filter((r) => r.method === 'post');
-
   beforeEach(() => {
-    login(credentialsFile);
+    formspree.nextSteps = nextSteps;
     setTTY(true);
   });
 
   it('asks for every value when no option is given', async () => {
-    serve({});
+    seed({});
     const { asked, framed, intro, outro, spinner } = answerPrompts([
       'Contact form',
       'Docs',
@@ -963,12 +955,12 @@ describe('forms create, asking', () => {
     expect(bannerAt(output(console.error).split('\n'))).toBe(1);
     expect(bannerAt(output(console.log).split('\n'))).toBe(-1);
     expect(asked).toEqual([NAME, PROJECT, ...CONTENTS]);
-    expect(requests().map((r) => `${r.method} ${r.url}`)).toEqual([
-      'get https://formspree.io/api/v1/accounts',
-      'get https://formspree.io/api/v1/projects',
-      'post https://formspree.io/api/v1/forms',
+    expect(operations()).toEqual([
+      'listAccounts',
+      'listProjects',
+      'createForm',
     ]);
-    expect(created()[0]?.data).toEqual({
+    expect(createdBody()).toEqual({
       name: 'Contact form',
       redirect: 'https://acme.example/thanks',
       captcha: null,
@@ -985,7 +977,7 @@ describe('forms create, asking', () => {
     expect(spinner.clear).toHaveBeenCalledTimes(1);
     expect(spinner.stop).not.toHaveBeenCalled();
     expect(framed.map(({ kind, title }) => `${kind}: ${title}`)).toEqual([
-      'note: Form created: Contact form (form_2pn3z4prqzza1)',
+      `note: Form created: Contact form (${made().id})`,
       'box: Next steps',
     ]);
     // The note is joined to the questions, which end under it.
@@ -1002,14 +994,11 @@ describe('forms create, asking', () => {
   });
 
   it('stops the spinner with an error when the form is not created', async () => {
-    request.mockImplementation((config) => {
-      if (config.method === 'post') {
-        return response(403, problem(403, "The plan doesn't include this."));
-      }
-      return config.url.endsWith('/accounts')
-        ? response(200, { accounts: [account] })
-        : response(200, { projects: [] });
-    });
+    seed({ projects: [] });
+    formspree.fail(
+      'createForm',
+      new Refused(403, problem(403, "The plan doesn't include this.")),
+    );
     const { outro, spinner } = answerPrompts([]);
 
     await run(create, {});
@@ -1024,7 +1013,7 @@ describe('forms create, asking', () => {
   });
 
   it('asks again for an email address or URL the API would refuse', async () => {
-    serve({});
+    seed({});
     const { asked } = answerPrompts([
       '',
       '',
@@ -1041,7 +1030,7 @@ describe('forms create, asking', () => {
 
     // The stand-in asks again within the one question, as clack does.
     expect(asked).toEqual([NAME, PROJECT, ...CONTENTS]);
-    expect(created()[0]?.data).toEqual({
+    expect(createdBody()).toEqual({
       captcha: null,
       name: 'New Form',
       redirect: 'https://acme.example/thanks',
@@ -1053,27 +1042,27 @@ describe('forms create, asking', () => {
   });
 
   it('sends the default name, with reCAPTCHA off, when every question is left as it is', async () => {
-    serve({});
+    seed({});
     answerPrompts([]);
 
     await run(create, {});
 
-    expect(created()[0]?.data).toEqual({ name: 'New Form', captcha: null });
+    expect(createdBody()).toEqual({ name: 'New Form', captcha: null });
     expect(process.exitCode).toBeUndefined();
   });
 
   it('skips the name question when the name was given', async () => {
-    serve({});
+    seed({});
     const { asked } = answerPrompts([]);
 
     await run(create, { name: 'Contact form' });
 
     expect(asked).toEqual([PROJECT, ...CONTENTS]);
-    expect(created()[0]?.data).toEqual({ name: 'Contact form', captcha: null });
+    expect(createdBody()).toEqual({ name: 'Contact form', captcha: null });
   });
 
   it('asks for a name, and insists on one, when a new project is picked', async () => {
-    serve({});
+    seed({});
     const { asked } = answerPrompts([
       '',
       'New project…',
@@ -1088,7 +1077,7 @@ describe('forms create, asking', () => {
       PROJECT,
       { kind: 'text', message: 'Project name' },
     ]);
-    expect(created()[0]?.data).toEqual({
+    expect(createdBody()).toEqual({
       captcha: null,
       name: 'New Form',
       project: 'Landing pages',
@@ -1097,7 +1086,7 @@ describe('forms create, asking', () => {
 
   it('offers the default project once, starting on it when it exists', async () => {
     const standing = { id: 'proj_default000000', name: 'Default Project' };
-    serve({ projects: [marketing, standing] });
+    seed({ projects: [marketing, standing] });
     const { asked } = answerPrompts([]);
 
     await run(create, {});
@@ -1107,7 +1096,7 @@ describe('forms create, asking', () => {
       'Default Project',
       'New project…',
     ]);
-    expect(created()[0]?.data).toEqual({
+    expect(createdBody()).toEqual({
       captcha: null,
       name: 'New Form',
       project_id: 'proj_default000000',
@@ -1115,13 +1104,13 @@ describe('forms create, asking', () => {
   });
 
   it("asks for a project's name when there are none to pick from", async () => {
-    serve({ projects: [] });
+    seed({ projects: [] });
     const { asked } = answerPrompts(['', 'Landing pages']);
 
     await run(create, {});
 
     expect(asked[1]).toEqual(PROJECT_NAME);
-    expect(created()[0]?.data).toEqual({
+    expect(createdBody()).toEqual({
       captcha: null,
       name: 'New Form',
       project: 'Landing pages',
@@ -1129,25 +1118,29 @@ describe('forms create, asking', () => {
   });
 
   it('still asks when the login cannot list projects', async () => {
-    serve({ projects: null });
+    seed({});
+    formspree.fail(
+      'listProjects',
+      new Refused(403, problem(403, 'This key lacks projects:read.')),
+    );
     const { asked } = answerPrompts(['Contact form']);
 
     await run(create, {});
 
     expect(asked[1]).toEqual(PROJECT_NAME);
-    expect(created()[0]?.data).toEqual({ name: 'Contact form', captcha: null });
+    expect(createdBody()).toEqual({ name: 'Contact form', captcha: null });
     expect(output(console.error)).not.toContain('projects:read');
     expect(process.exitCode).toBeUndefined();
   });
 
   it('asks which account when there are several and no existing project is picked', async () => {
-    serve({ accounts: [personal, account] });
+    seed({ accounts: [personal, account] });
     const { asked } = answerPrompts(['', 'Default Project', 'Acme Agency']);
 
     await run(create, {});
 
     expect(asked).toEqual([NAME, PROJECT, ACCOUNT, ...CONTENTS]);
-    expect(created()[0]?.data).toEqual({
+    expect(createdBody()).toEqual({
       captcha: null,
       name: 'New Form',
       account_id: 'acct_7d3f9a2c8e1b4f6a0c55',
@@ -1155,13 +1148,13 @@ describe('forms create, asking', () => {
   });
 
   it('asks for no account when an existing project is picked', async () => {
-    serve({ accounts: [personal, account] });
+    seed({ accounts: [personal, account] });
     const { asked } = answerPrompts(['', 'Marketing site']);
 
     await run(create, {});
 
     expect(asked).toEqual([NAME, PROJECT, ...CONTENTS]);
-    expect(created()[0]?.data).toEqual({
+    expect(createdBody()).toEqual({
       captcha: null,
       name: 'New Form',
       project_id: 'proj_2pn3r0jq7zz0t',
@@ -1169,7 +1162,7 @@ describe('forms create, asking', () => {
   });
 
   it('lists the apps to tick by name, and sends the ids of the ones ticked', async () => {
-    serve({});
+    seed({});
     const { asked } = answerPrompts([
       '',
       '',
@@ -1191,7 +1184,7 @@ describe('forms create, asking', () => {
     ]);
     expect(apps?.options).toContain('Zendesk');
     expect(apps?.options).not.toContain('googlesheets');
-    expect(created()[0]?.data).toEqual({
+    expect(createdBody()).toEqual({
       captcha: null,
       name: 'New Form',
       actions: [{ app: 'github' }, { app: 'googlesheets' }],
@@ -1202,27 +1195,24 @@ describe('forms create, asking', () => {
     ['On', { type: 'recaptcha' }],
     ['Off', null],
   ])('turns reCAPTCHA %s', async (choice, captcha) => {
-    serve({});
+    seed({});
     answerPrompts(['', '', '', '', [], '', choice]);
 
     await run(create, {});
 
-    expect(created()[0]?.data).toEqual({ name: 'New Form', captcha });
+    expect(createdBody()).toEqual({ name: 'New Form', captcha });
   });
 
   it('asks for the rest when --project says where the form goes', async () => {
-    serve({ accounts: [personal, account] });
+    seed({ accounts: [personal, account] });
     const { asked } = answerPrompts(['Contact form', 'team@acme.example']);
 
     await run(create, { project: 'proj_2pn3r0jq7zz0t' });
 
     expect(asked).toEqual([NAME, ...CONTENTS]);
     // Nothing to pick from, so the projects aren't listed.
-    expect(requests().map((r) => `${r.method} ${r.url}`)).toEqual([
-      'get https://formspree.io/api/v1/accounts',
-      'post https://formspree.io/api/v1/forms',
-    ]);
-    expect(created()[0]?.data).toEqual({
+    expect(operations()).toEqual(['listAccounts', 'createForm']);
+    expect(createdBody()).toEqual({
       captcha: null,
       name: 'Contact form',
       actions: [{ type: 'email', to: ['team@acme.example'] }],
@@ -1231,13 +1221,13 @@ describe('forms create, asking', () => {
   });
 
   it('asks for the account, not the project, when --project-name is given', async () => {
-    serve({ accounts: [personal, account] });
+    seed({ accounts: [personal, account] });
     const { asked } = answerPrompts(['', 'Acme Agency']);
 
     await run(create, { projectName: 'Landing pages' });
 
     expect(asked).toEqual([NAME, ACCOUNT, ...CONTENTS]);
-    expect(created()[0]?.data).toEqual({
+    expect(createdBody()).toEqual({
       captcha: null,
       name: 'New Form',
       project: 'Landing pages',
@@ -1250,7 +1240,7 @@ describe('forms create, asking', () => {
     const mine = { ...docs, account_id: personal.id };
 
     it("lists only that account's projects, and sends a picked one alone", async () => {
-      serve({ accounts: [personal, account], projects: [mine, theirs] });
+      seed({ accounts: [personal, account], projects: [mine, theirs] });
       const { asked } = answerPrompts(['', 'Marketing site']);
 
       await run(create, { account: account.id });
@@ -1262,7 +1252,7 @@ describe('forms create, asking', () => {
       ]);
       expect(asked).toHaveLength(7);
       // The API takes a project or an account, not both.
-      expect(created()[0]?.data).toEqual({
+      expect(createdBody()).toEqual({
         captcha: null,
         name: 'New Form',
         project_id: 'proj_2pn3r0jq7zz0t',
@@ -1270,7 +1260,7 @@ describe('forms create, asking', () => {
     });
 
     it('asks for no account, and sends the one given', async () => {
-      serve({ accounts: [personal, account], projects: [mine, theirs] });
+      seed({ accounts: [personal, account], projects: [mine, theirs] });
       const { asked } = answerPrompts([]);
 
       await run(create, { account: account.id });
@@ -1278,7 +1268,7 @@ describe('forms create, asking', () => {
       expect(asked.map((question) => question.message)).not.toContain(
         'Account',
       );
-      expect(created()[0]?.data).toEqual({
+      expect(createdBody()).toEqual({
         captcha: null,
         name: 'New Form',
         account_id: account.id,
@@ -1287,12 +1277,13 @@ describe('forms create, asking', () => {
   });
 
   it('creates nothing when the questions are abandoned', async () => {
-    serve({});
+    seed({});
     const { cancel, spinner } = answerPrompts(['Contact form', CTRL_C]);
 
     await run(create, {});
 
-    expect(created()).toEqual([]);
+    expect(formspree.sent('createForm')).toEqual([]);
+    expect(formspree.forms).toEqual([]);
     expect(cancel).toHaveBeenCalledWith(
       'Cancelled. Nothing was changed.',
       expect.anything(),
@@ -1307,18 +1298,17 @@ describe('forms create, asking', () => {
     ['--no-interactive is given', () => ({ interactive: false })],
     ['--json is given', () => ({ json: true })],
   ])('asks nothing when %s', async (_case, args) => {
-    serve({});
+    seed({});
     const { asked } = answerPrompts([]);
 
     await run(create, args());
 
     expect(asked).toEqual([]);
-    expect(requests()).toHaveLength(1);
-    expect(requests()[0]?.method).toBe('post');
+    expect(operations()).toEqual(['createForm']);
   });
 
   it('asks nothing when nobody is at a terminal', async () => {
-    serve({});
+    seed({});
     setTTY(false);
     const { asked } = answerPrompts([]);
 
@@ -1326,95 +1316,93 @@ describe('forms create, asking', () => {
 
     expect(asked).toEqual([]);
     expect(bannerAt(output(console.error).split('\n'))).toBe(-1);
-    expect(requests()).toHaveLength(1);
-    expect(created()[0]?.data).toEqual({});
+    expect(operations()).toEqual(['createForm']);
+    expect(createdBody()).toEqual({});
   });
 
   it('asks nothing about the form when there is no login to ask on behalf of', async () => {
-    fs.unlinkSync(credentialsFile);
-    // The offer to log in is turned down.
-    const { asked } = answerPrompts([false]);
+    formspree.fail('listAccounts', new api.LoginRequired());
+    const { asked } = answerPrompts([]);
 
     await run(create, {});
 
-    expect(asked).toEqual([
-      { kind: 'confirm', message: 'Not logged in. Log in now?' },
-    ]);
-    expect(request).not.toHaveBeenCalled();
+    expect(asked).toEqual([]);
+    expect(operations()).toEqual(['listAccounts']);
     expect(output(console.error)).toContain('formspree login');
     expect(process.exitCode).toBe(4);
   });
 });
 
 describe('forms update', () => {
-  it('sends only what the flags name', async () => {
-    login(credentialsFile);
-    answer(200, { form: { ...form, name: 'Renamed' } });
+  beforeEach(() => {
+    formspree.forms = [form];
+  });
 
+  it('sends only what the flags name', async () => {
     await run(update, {
       form: 'xyzabcde',
       name: 'Renamed',
       webhook: 'https://hooks.example/formspree',
     });
 
-    expect(requests()).toEqual([
+    expect(formspree.calls).toEqual([
       {
-        method: 'patch',
-        url: 'https://formspree.io/api/v1/forms/xyzabcde',
-        data: {
-          name: 'Renamed',
-          actions: [
-            { type: 'webhook', url: 'https://hooks.example/formspree' },
-          ],
-        },
+        operation: 'updateForm',
+        args: [
+          'xyzabcde',
+          {
+            name: 'Renamed',
+            actions: [
+              { type: 'webhook', url: 'https://hooks.example/formspree' },
+            ],
+          },
+        ],
       },
     ]);
+    expect(formspree.forms[0]?.name).toBe('Renamed');
     expect(output(console.log)).toContain(
       'Form updated: Renamed (form_2pn3z4prqzza1)',
     );
   });
 
   it('refuses to send a change that changes nothing', async () => {
-    login(credentialsFile);
-
     await run(update, { form: 'xyzabcde' });
 
-    expect(request).not.toHaveBeenCalled();
+    expect(formspree.calls).toEqual([]);
     expect(output(console.error)).toContain('Nothing to change');
     expect(process.exitCode).toBe(2);
   });
 });
 
 describe('forms delete', () => {
-  it('deletes with --yes', async () => {
-    login(credentialsFile);
-    answer(204, '');
+  beforeEach(() => {
+    formspree.forms = [form];
+  });
 
+  it('deletes with --yes', async () => {
     await run(del, { form: 'xyzabcde', yes: true });
 
-    expect(requests()).toEqual([
-      { method: 'delete', url: 'https://formspree.io/api/v1/forms/xyzabcde' },
+    expect(formspree.calls).toEqual([
+      { operation: 'deleteForm', args: ['xyzabcde'] },
     ]);
+    expect(formspree.forms).toEqual([]);
     expect(output(console.log)).toContain('Form deleted: xyzabcde');
     expect(process.exitCode).toBeUndefined();
   });
 
   it('refuses without --yes when nobody can confirm', async () => {
-    login(credentialsFile);
     setTTY(false);
 
     await run(del, { form: 'xyzabcde' });
 
-    expect(request).not.toHaveBeenCalled();
+    expect(formspree.calls).toEqual([]);
     expect(output(console.error)).toContain('--yes');
     expect(process.exitCode).toBe(2);
   });
 
   it('deletes once the prompt is answered yes', async () => {
-    login(credentialsFile);
     setTTY(true);
     const { asked } = answerPrompts([true]);
-    answer(204, '');
 
     await run(del, { form: 'xyzabcde' });
 
@@ -1424,7 +1412,8 @@ describe('forms delete', () => {
         message: 'Delete form xyzabcde and its submissions?',
       },
     ]);
-    expect(requests()).toHaveLength(1);
+    expect(operations()).toEqual(['deleteForm']);
+    expect(formspree.forms).toEqual([]);
     expect(output(console.log)).toContain('Form deleted: xyzabcde');
   });
 
@@ -1432,25 +1421,25 @@ describe('forms delete', () => {
     ['answered no', [false]],
     ['left at its default', []],
   ])('deletes nothing when the prompt is %s', async (_case, answers) => {
-    login(credentialsFile);
     setTTY(true);
     answerPrompts(answers);
 
     await run(del, { form: 'xyzabcde' });
 
-    expect(request).not.toHaveBeenCalled();
+    expect(formspree.calls).toEqual([]);
+    expect(formspree.forms).toEqual([form]);
     expect(output(console.log)).toContain('Nothing deleted');
     expect(process.exitCode).toBeUndefined();
   });
 
   it('deletes nothing when the prompt is abandoned with Ctrl+C', async () => {
-    login(credentialsFile);
     setTTY(true);
     const { cancel } = answerPrompts([CTRL_C]);
 
     await run(del, { form: 'xyzabcde' });
 
-    expect(request).not.toHaveBeenCalled();
+    expect(formspree.calls).toEqual([]);
+    expect(formspree.forms).toEqual([form]);
     expect(cancel).toHaveBeenCalledWith(
       'Cancelled. Nothing was changed.',
       expect.anything(),
@@ -1459,34 +1448,18 @@ describe('forms delete', () => {
   });
 
   describe('with no form named', () => {
-    const other = {
-      ...summary,
-      id: 'form_8kq4m7wvxh3c9',
-      name: 'Newsletter',
-      hashid: 'mnopqrst',
-    };
     const PICKER = {
       kind: 'select',
       message: 'Form to delete',
       options: ['Contact form', 'Newsletter'],
     };
 
-    // Answers the list the picker needs, then the delete.
-    const serve = (listed: unknown[] = [summary, other]) => {
-      request.mockImplementation((config) =>
-        config.method === 'delete'
-          ? response(204, '')
-          : response(200, { forms: listed }),
-      );
-    };
-
     beforeEach(() => {
-      login(credentialsFile);
+      formspree.forms = [form, other];
       setTTY(true);
     });
 
     it('lists the forms to pick from, then asks before deleting', async () => {
-      serve();
       const { asked } = answerPrompts(['Newsletter', true]);
 
       await run(del, {});
@@ -1505,13 +1478,11 @@ describe('forms delete', () => {
             'Delete form Newsletter (form_8kq4m7wvxh3c9) and its submissions?',
         },
       ]);
-      expect(requests()).toEqual([
-        { method: 'get', url: 'https://formspree.io/api/v1/forms' },
-        {
-          method: 'delete',
-          url: 'https://formspree.io/api/v1/forms/form_8kq4m7wvxh3c9',
-        },
+      expect(formspree.calls).toEqual([
+        { operation: 'listForms', args: [] },
+        { operation: 'deleteForm', args: ['form_8kq4m7wvxh3c9'] },
       ]);
+      expect(formspree.forms).toEqual([form]);
       expect(output(console.log)).toContain(
         'Form deleted: Newsletter (form_8kq4m7wvxh3c9)',
       );
@@ -1520,59 +1491,61 @@ describe('forms delete', () => {
     });
 
     it('deletes nothing when the confirmation is declined', async () => {
-      serve();
       answerPrompts(['Newsletter', false]);
 
       await run(del, {});
 
-      expect(requests().map((r) => r.method)).toEqual(['get']);
+      expect(operations()).toEqual(['listForms']);
+      expect(formspree.forms).toEqual([form, other]);
       expect(output(console.log)).toContain('Nothing deleted');
     });
 
     it('deletes the picked form without asking again, with --yes', async () => {
-      serve();
       const { asked } = answerPrompts(['Contact form']);
 
       await run(del, { yes: true });
 
       expect(asked).toEqual([PICKER]);
-      expect(requests()[1]).toEqual({
-        method: 'delete',
-        url: 'https://formspree.io/api/v1/forms/form_2pn3z4prqzza1',
+      expect(formspree.calls[1]).toEqual({
+        operation: 'deleteForm',
+        args: ['form_2pn3z4prqzza1'],
       });
+      expect(formspree.forms).toEqual([other]);
     });
 
     it('deletes nothing when the picker is abandoned', async () => {
-      serve();
       const { cancel } = answerPrompts([CTRL_C]);
 
       await run(del, {});
 
-      expect(requests().map((r) => r.method)).toEqual(['get']);
+      expect(operations()).toEqual(['listForms']);
       expect(cancel).toHaveBeenCalled();
       expect(process.exitCode).toBe(130);
     });
 
     it('says so when there are no forms to pick from', async () => {
-      serve([]);
+      formspree.forms = [];
       const { asked } = answerPrompts([]);
 
       await run(del, {});
 
       expect(asked).toEqual([]);
-      expect(requests().map((r) => r.method)).toEqual(['get']);
+      expect(operations()).toEqual(['listForms']);
       expect(output(console.log)).toContain('No forms to delete');
       expect(process.exitCode).toBeUndefined();
     });
 
     it('reports why the forms could not be listed, and deletes nothing', async () => {
-      answer(403, problem(403, 'This key lacks project.forms:read.'));
+      formspree.fail(
+        'listForms',
+        new Refused(403, problem(403, 'This key lacks project.forms:read.')),
+      );
       const { asked } = answerPrompts([]);
 
       await run(del, {});
 
       expect(asked).toEqual([]);
-      expect(requests()).toHaveLength(1);
+      expect(operations()).toEqual(['listForms']);
       expect(output(console.error)).toContain(
         'This key lacks project.forms:read. (403)',
       );
@@ -1583,26 +1556,24 @@ describe('forms delete', () => {
       ['nobody is at a terminal', {}, false],
       ['--yes is given off a terminal', { yes: true }, false],
     ])('asks for the id instead when %s', async (_case, args, tty) => {
-      serve();
       setTTY(tty);
       const { asked } = answerPrompts([]);
 
       await run(del, args);
 
       expect(asked).toEqual([]);
-      expect(request).not.toHaveBeenCalled();
+      expect(formspree.calls).toEqual([]);
       expect(output(console.error)).toContain('formspree forms delete <form>');
       expect(process.exitCode).toBe(2);
     });
 
     it('says so as JSON with --json, with how to find the id', async () => {
-      serve();
       const { asked } = answerPrompts([]);
 
       await run(del, { json: true });
 
       expect(asked).toEqual([]);
-      expect(request).not.toHaveBeenCalled();
+      expect(formspree.calls).toEqual([]);
       expect(JSON.parse(output(console.log))).toEqual({
         ok: false,
         error: {
@@ -1625,13 +1596,11 @@ describe('forms delete', () => {
   });
 
   it('reports a form that is not there', async () => {
-    login(credentialsFile);
-    answer(404, problem(404, 'Nothing with that id exists.'));
-
     await run(del, { form: 'nope', yes: true });
 
     expect(output(console.error)).toContain('Nothing with that id exists.');
     expect(output(console.log)).not.toContain('Form deleted');
+    expect(formspree.forms).toEqual([form]);
     expect(process.exitCode).toBe(3);
   });
 });
@@ -1644,10 +1613,13 @@ describe('forms validate', () => {
     ],
   };
 
-  it('needs no login and sends no credential', async () => {
-    process.env.FORMSPREE_API_KEY = 'fsk_from_env';
-    answer(200, { valid: true, errors: [] });
+  beforeEach(() => {
+    formspree.forms = [form];
+  });
 
+  // That it sends no credential is the HTTP adapter's: see
+  // test/formspree/http.test.ts.
+  it('builds the submission from the name=value pairs', async () => {
     await run(validate, {
       form: 'xyzabcde',
       fields: [
@@ -1659,25 +1631,26 @@ describe('forms validate', () => {
       ],
     });
 
-    expect(requests()).toEqual([
+    expect(formspree.calls).toEqual([
       {
-        method: 'post',
-        url: 'https://formspree.io/api/v1/forms/xyzabcde/validate',
-        data: {
-          email: 'ada@example.com',
-          message: 'a=b',
-          tag: ['1', '2'],
-          empty: '',
-        },
+        operation: 'validateSubmission',
+        args: [
+          'xyzabcde',
+          {
+            email: 'ada@example.com',
+            message: 'a=b',
+            tag: ['1', '2'],
+            empty: '',
+          },
+        ],
       },
     ]);
-    expect(headers().Authorization).toBeUndefined();
     expect(output(console.log)).toContain('The submission is valid');
     expect(process.exitCode).toBeUndefined();
   });
 
   it('lists the errors and fails when the submission is not valid', async () => {
-    answer(200, invalid);
+    formspree.validation = invalid;
 
     await run(validate, { form: 'xyzabcde', fields: ['email=nope'] });
 
@@ -1688,7 +1661,7 @@ describe('forms validate', () => {
   });
 
   it('prints the result as JSON with --json, and still fails', async () => {
-    answer(200, invalid);
+    formspree.validation = invalid;
 
     await run(validate, { form: 'xyzabcde', fields: [], json: true });
 
@@ -1697,7 +1670,6 @@ describe('forms validate', () => {
   });
 
   it('takes the submission from --from, with pairs set over it', async () => {
-    answer(200, { valid: true, errors: [] });
     const from = jsonFile({ email: 'file@example.com', age: 30 });
 
     await run(validate, {
@@ -1706,12 +1678,13 @@ describe('forms validate', () => {
       fields: ['email=pair@example.com'],
     });
 
-    expect(requests()[0]?.data).toEqual({ email: 'pair@example.com', age: 30 });
+    expect(formspree.sent('validateSubmission')[0]?.[1]).toEqual({
+      email: 'pair@example.com',
+      age: 30,
+    });
   });
 
   it('sends a field named like an Object.prototype member as it was given', async () => {
-    answer(200, { valid: true, errors: [] });
-
     await run(validate, {
       form: 'xyzabcde',
       fields: [
@@ -1723,7 +1696,7 @@ describe('forms validate', () => {
       ],
     });
 
-    expect(JSON.stringify(requests()[0]?.data)).toBe(
+    expect(JSON.stringify(formspree.sent('validateSubmission')[0]?.[1])).toBe(
       JSON.stringify({
         constructor: 'x',
         toString: 'y',
@@ -1736,17 +1709,15 @@ describe('forms validate', () => {
   it.each(['email', '=value'])('refuses the pair "%s"', async (pair) => {
     await run(validate, { form: 'xyzabcde', fields: [pair] });
 
-    expect(request).not.toHaveBeenCalled();
+    expect(formspree.calls).toEqual([]);
     expect(output(console.error)).toContain('is not a name=value pair');
     expect(process.exitCode).toBe(2);
   });
 
   it('reports a form that is not there', async () => {
-    answer(404, problem(404, 'No form with that id exists.'));
-
     await run(validate, { form: 'nope', fields: [] });
 
-    expect(output(console.error)).toContain('No form with that id exists.');
+    expect(output(console.error)).toContain('Nothing with that id exists.');
     expect(process.exitCode).toBe(3);
   });
 });
