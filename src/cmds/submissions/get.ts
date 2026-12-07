@@ -2,7 +2,6 @@ import type { Argv } from 'yargs';
 import type { Args, Command } from '../../command.ts';
 import { withExamples } from '../../command.ts';
 import * as submissions from '../../submissions.ts';
-import type { SubmissionResponse } from '../../types.ts';
 import * as v1 from '../../v1.ts';
 
 const builder = (yargs: Argv) =>
@@ -12,14 +11,10 @@ const builder = (yargs: Argv) =>
     describe: "The submission's id, sub_…",
   });
 
-const handler = v1.run(async (args: Args<typeof builder>) => {
-  const response = await v1.call<SubmissionResponse>(args, {
-    method: 'get',
-    path: `/api/v1/submissions/${v1.segment(args.submission)}`,
-  });
-  if (!response) return;
+const handler = v1.run(async (args: Args<typeof builder>, formspree) => {
+  const found = await formspree.getSubmission(args.submission);
 
-  v1.print(args, response, ({ submission }) => {
+  v1.print(args, found, ({ submission }) => {
     console.log('');
     submissions.show(submission);
   });

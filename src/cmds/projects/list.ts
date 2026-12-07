@@ -3,7 +3,6 @@ import type { Args, Command } from '../../command.ts';
 import { withExamples } from '../../command.ts';
 import * as log from '../../log.ts';
 import * as projects from '../../projects.ts';
-import type { ProjectsResponse } from '../../types.ts';
 import * as v1 from '../../v1.ts';
 
 const builder = (yargs: Argv) =>
@@ -12,15 +11,10 @@ const builder = (yargs: Argv) =>
     describe: "Only this account's projects, by its acct_ id",
   });
 
-const handler = v1.run(async (args: Args<typeof builder>) => {
-  const response = await v1.call<ProjectsResponse>(args, {
-    method: 'get',
-    path: '/api/v1/projects',
-    params: args.account ? { account_id: args.account } : undefined,
-  });
-  if (!response) return;
+const handler = v1.run(async (args: Args<typeof builder>, formspree) => {
+  const listed = await formspree.listProjects({ account: args.account });
 
-  v1.print(args, response, (data) => {
+  v1.print(args, listed, (data) => {
     if (!data.projects.length) {
       log.meta('No projects yet');
       return;

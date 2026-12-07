@@ -2,7 +2,6 @@ import type { Argv } from 'yargs';
 import type { Args, Command } from '../../command.ts';
 import { withExamples } from '../../command.ts';
 import * as log from '../../log.ts';
-import type { ValidationResult } from '../../types.ts';
 import * as v1 from '../../v1.ts';
 
 const builder = (yargs: Argv) =>
@@ -71,21 +70,15 @@ const submission = (args: ValidateArgs): Record<string, unknown> => {
   return data;
 };
 
-const handler = v1.run(async (args: ValidateArgs) => {
-  const response = await v1.call<ValidationResult>(
-    args,
-    {
-      method: 'post',
-      path: `/api/v1/forms/${v1.segment(args.form)}/validate`,
-      data: submission(args),
-    },
-    { anonymous: true },
+const handler = v1.run(async (args: ValidateArgs, formspree) => {
+  const result = await formspree.validateSubmission(
+    args.form,
+    submission(args),
   );
-  if (!response) return;
 
-  if (!response.data.valid) process.exitCode = 1;
+  if (!result.valid) process.exitCode = 1;
 
-  v1.print(args, response, ({ valid, errors }) => {
+  v1.print(args, result, ({ valid, errors }) => {
     if (valid) {
       log.success('The submission is valid');
       return;

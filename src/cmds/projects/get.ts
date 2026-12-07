@@ -2,7 +2,6 @@ import type { Argv } from 'yargs';
 import type { Args, Command } from '../../command.ts';
 import { withExamples } from '../../command.ts';
 import * as projects from '../../projects.ts';
-import type { ProjectResponse } from '../../types.ts';
 import * as v1 from '../../v1.ts';
 
 const builder = (yargs: Argv) =>
@@ -12,14 +11,10 @@ const builder = (yargs: Argv) =>
     describe: "The project's id",
   });
 
-const handler = v1.run(async (args: Args<typeof builder>) => {
-  const response = await v1.call<ProjectResponse>(args, {
-    method: 'get',
-    path: `/api/v1/projects/${v1.segment(args.project)}`,
-  });
-  if (!response) return;
+const handler = v1.run(async (args: Args<typeof builder>, formspree) => {
+  const found = await formspree.getProject(args.project);
 
-  v1.print(args, response, ({ project }) => {
+  v1.print(args, found, ({ project }) => {
     console.log('');
     console.log(`  ${projects.line(project)}`);
     console.log('');

@@ -2,9 +2,10 @@ import chalk from 'chalk';
 import type { Argv } from 'yargs';
 import type { Args, Command } from '../../command.ts';
 import { withExamples } from '../../command.ts';
+import type { Formspree } from '../../formspree.ts';
 import * as log from '../../log.ts';
 import * as spinner from '../../spinner.ts';
-import type { ExportResponse, SubmissionExport } from '../../types.ts';
+import type { SubmissionExport } from '../../types.ts';
 import * as v1 from '../../v1.ts';
 
 /** How often to ask whether the file is made, and for how long. */
@@ -39,36 +40,30 @@ type ExportArgs = Args<typeof builder>;
 const sleep = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
 
-const exportPath = (id: string): string => `/api/v1/exports/${v1.segment(id)}`;
-
 /** The command that checks on an export. */
 const checkCommand = (id: string): string =>
   `formspree submissions export --id ${id}`;
 
 /**
  * Asks after the export until it's no longer pending, or until it has
- * been asked about POLL_ATTEMPTS times. Resolves with null when a request
- * fails, which has been reported by then.
+ * been asked about POLL_ATTEMPTS times.
  */
 const finish = async (
-  args: ExportArgs,
+  formspree: Formspree,
   started: SubmissionExport,
-): Promise<SubmissionExport | null> => {
+): Promise<SubmissionExport> => {
   const waiting = spinner.start('Exporting the submissions');
   let current = started;
 
-  for (let i = 0; i < POLL_ATTEMPTS && current.status === 'pending'; i++) {
-    await sleep(POLL_INTERVAL);
-    const response = await v1.call<ExportResponse>(
-      args,
-      { method: 'get', path: exportPath(current.id) },
-      { settled: (answered) => answered || waiting.clear() },
-    );
-    if (!response) return null;
-    current = response.data.export;
+  // A failure that gets reported is written where the spinner was.
+  try {
+    for (let i = 0; i < POLL_ATTEMPTS && current.status === 'pending'; i++) {
+      await sleep(POLL_INTERVAL);
+      current = (await formspree.getExport(current.id)).export;
+    }
+  } finally {
+    waiting.clear();
   }
-
-  waiting.clear();
   return current;
 };
 
@@ -92,13 +87,11 @@ const report = (args: ExportArgs, done: SubmissionExport): void => {
 };
 
 /** Starts an export of the form's submissions, or checks on one. */
-const begin = (args: ExportArgs) => {
-  if (args.id) {
-    return v1.call<ExportResponse>(args, {
-      method: 'get',
-      path: exportPath(args.id),
-    });
-  }
+const begin = async (
+  args: ExportArgs,
+  formspree: Formspree,
+): Promise<SubmissionExport> => {
+  if (args.id) return (await formspree.getExport(args.id)).export;
   if (!args.form) {
     throw new v1.UsageError(
       'Say which form to export: formspree submissions export <form>',
@@ -114,24 +107,19 @@ const begin = (args: ExportArgs) => {
       },
     );
   }
-  return v1.call<ExportResponse>(args, {
-    method: 'post',
-    path: '/api/v1/exports',
-    data: { form_id: args.form, format: args.format },
-    headers: v1.idempotencyHeaders(args),
-  });
+  const started = await formspree.exportSubmissions(
+    { form: args.form, format: args.format },
+    { idempotencyKey: args.idempotencyKey },
+  );
+  return started.body.export;
 };
 
-const handler = v1.run(async (args: ExportArgs) => {
-  const response = await begin(args);
-  if (!response) return;
-
-  const started = response.data.export;
+const handler = v1.run(async (args: ExportArgs, formspree) => {
+  const started = await begin(args, formspree);
   const done =
     args.wait && started.status === 'pending'
-      ? await finish(args, started)
+      ? await finish(formspree, started)
       : started;
-  if (!done) return;
 
   report(args, done);
 });

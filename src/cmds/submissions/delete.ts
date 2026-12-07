@@ -2,10 +2,10 @@ import type { Argv } from 'yargs';
 import type { Args, Command } from '../../command.ts';
 import { withExamples } from '../../command.ts';
 import * as forms from '../../forms.ts';
+import type { Formspree } from '../../formspree.ts';
 import * as log from '../../log.ts';
 import * as prompt from '../../prompt.ts';
 import * as submissions from '../../submissions.ts';
-import type { FormsResponse } from '../../types.ts';
 import * as v1 from '../../v1.ts';
 
 const builder = (yargs: Argv) =>
@@ -31,23 +31,18 @@ type DeleteArgs = Args<typeof builder>;
 
 /**
  * Asks which form to pick a submission from, for when --form wasn't
- * given. Resolves with undefined when there's nothing to pick: the forms
- * couldn't be listed, which has been reported by then, or there are none.
+ * given. Resolves with undefined when there are no forms to pick from.
  */
-const pickForm = async (args: DeleteArgs): Promise<string | undefined> => {
-  const listed = await v1.call<FormsResponse>(args, {
-    method: 'get',
-    path: '/api/v1/forms',
-  });
-  if (!listed) return undefined;
+const pickForm = async (formspree: Formspree): Promise<string | undefined> => {
+  const listed = await formspree.listForms();
 
-  if (!listed.data.forms.length) {
+  if (!listed.forms.length) {
     log.meta('No forms, so no submissions to delete');
     return undefined;
   }
 
   const form = await prompt.session((p) =>
-    forms.pick(p, 'Form the submission came to', listed.data.forms),
+    forms.pick(p, 'Form the submission came to', listed.forms),
   );
   return form.id;
 };
@@ -57,7 +52,10 @@ const pickForm = async (args: DeleteArgs): Promise<string | undefined> => {
  * form, unless --form names it, then one of its newest submissions.
  * Resolves with undefined when there's nothing to pick.
  */
-const pick = async (args: DeleteArgs): Promise<string | undefined> => {
+const pick = async (
+  args: DeleteArgs,
+  formspree: Formspree,
+): Promise<string | undefined> => {
   if (args.json || !prompt.interactive()) {
     throw new v1.UsageError(
       'Say which submission to delete: formspree submissions delete <submission>',
@@ -75,27 +73,27 @@ const pick = async (args: DeleteArgs): Promise<string | undefined> => {
     );
   }
 
-  const form = args.form ?? (await pickForm(args));
+  const form = args.form ?? (await pickForm(formspree));
   if (!form) return undefined;
 
-  const listed = await submissions.page(args, form, {
+  const listed = await formspree.listSubmissions({
+    form,
     limit: submissions.PAGE_SIZE,
     content: true,
   });
-  if (!listed) return undefined;
 
-  if (!listed.data.submissions.length) {
+  if (!listed.submissions.length) {
     log.meta('No submissions to delete');
     return undefined;
   }
 
   return prompt.session((p) =>
-    submissions.pick(p, 'Submission to delete', listed.data.submissions),
+    submissions.pick(p, 'Submission to delete', listed.submissions),
   );
 };
 
-const handler = v1.run(async (args: DeleteArgs) => {
-  const id = args.submission ?? (await pick(args));
+const handler = v1.run(async (args: DeleteArgs, formspree) => {
+  const id = args.submission ?? (await pick(args, formspree));
   if (!id) return;
 
   if (!args.yes) {
@@ -123,11 +121,7 @@ const handler = v1.run(async (args: DeleteArgs) => {
     }
   }
 
-  const response = await v1.call(args, {
-    method: 'delete',
-    path: `/api/v1/submissions/${v1.segment(id)}`,
-  });
-  if (!response) return;
+  await formspree.deleteSubmission(id);
 
   if (args.json) {
     console.log(JSON.stringify({ deleted: id }, null, 2));

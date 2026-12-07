@@ -1,8 +1,9 @@
 import chalk from 'chalk';
+import type { Formspree, SubmissionsQuery } from './formspree.ts';
 import * as log from './log.ts';
 import * as prompt from './prompt.ts';
 import type { Prompts } from './prompt.ts';
-import type { Submission, SubmissionsResponse } from './types.ts';
+import type { Submission } from './types.ts';
 import * as v1 from './v1.ts';
 
 /**
@@ -113,36 +114,8 @@ const showPage = (submissions: readonly Submission[]): void => {
   console.log('');
 };
 
-/** Which page of submissions to ask for. */
-export interface PageOptions {
-  limit: number;
-  cursor?: string | undefined;
-  /** False leaves out each submission's fields. */
-  content: boolean;
-  /** Only submissions from this time on. */
-  after?: Date | undefined;
-  /** Only submissions before this time, not at it. */
-  before?: Date | undefined;
-}
-
-/** Asks for one page of a form's submissions. */
-export const page = (
-  args: v1.CommonArgs,
-  form: string,
-  { limit, cursor, content, after, before }: PageOptions,
-) =>
-  v1.call<SubmissionsResponse>(args, {
-    method: 'get',
-    path: '/api/v1/submissions',
-    params: {
-      form_id: form,
-      limit: String(limit),
-      ...(cursor ? { cursor } : {}),
-      ...(content ? {} : { exclude: 'content' }),
-      ...(after ? { created_after: after.toISOString() } : {}),
-      ...(before ? { created_before: before.toISOString() } : {}),
-    },
-  });
+/** Which page of a form's submissions to ask for. */
+export type PageOptions = Omit<SubmissionsQuery, 'form'>;
 
 /** Refuses a page size the API would refuse. */
 export const checkLimit = (limit: number): void => {
@@ -198,6 +171,7 @@ const nextCommand = (
  */
 export const list = async (
   args: v1.CommonArgs,
+  formspree: Formspree,
   form: string,
   options: PageOptions & { all?: boolean | undefined },
 ): Promise<void> => {
@@ -205,9 +179,7 @@ export const list = async (
   const gathered: Submission[] = [];
 
   for (let first = true; ; first = false) {
-    const response = await page(args, form, { ...options, cursor });
-    if (!response) return;
-    const data = response.data;
+    const data = await formspree.listSubmissions({ ...options, form, cursor });
 
     if (args.json) {
       if (!options.all) {

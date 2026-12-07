@@ -4,7 +4,6 @@ import { withExamples } from '../../command.ts';
 import * as forms from '../../forms.ts';
 import * as prompt from '../../prompt.ts';
 import * as submissions from '../../submissions.ts';
-import type { FormResponse } from '../../types.ts';
 import * as v1 from '../../v1.ts';
 
 const builder = (yargs: Argv) =>
@@ -35,26 +34,19 @@ const wantsSubmissions = async (args: GetArgs): Promise<boolean> => {
   );
 };
 
-const handler = v1.run(async (args: GetArgs) => {
-  const response = await v1.call<FormResponse>(args, {
-    method: 'get',
-    path: `/api/v1/forms/${v1.segment(args.form)}`,
-  });
-  if (!response) return;
-  const { form } = response.data;
+const handler = v1.run(async (args: GetArgs, formspree) => {
+  const found = await formspree.getForm(args.form);
+  const { form } = found;
   const page = { limit: submissions.PAGE_SIZE, content: true };
 
   // One JSON document on stdout: the form, with its first page beside it.
   if (args.json) {
     if (!args.submissions) {
-      console.log(JSON.stringify(response.data, null, 2));
+      console.log(JSON.stringify(found, null, 2));
       return;
     }
-    const listed = await submissions.page(args, form.id, page);
-    if (!listed) return;
-    console.log(
-      JSON.stringify({ ...response.data, submissions: listed.data }, null, 2),
-    );
+    const listed = await formspree.listSubmissions({ form: form.id, ...page });
+    console.log(JSON.stringify({ ...found, submissions: listed }, null, 2));
     return;
   }
 
@@ -64,7 +56,7 @@ const handler = v1.run(async (args: GetArgs) => {
   forms.show(form);
 
   if (await wantsSubmissions(args)) {
-    await submissions.list(args, form.id, page);
+    await submissions.list(args, formspree, form.id, page);
   }
 });
 

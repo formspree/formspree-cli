@@ -30,6 +30,7 @@
 - Every command's `--help` ends with examples, and help that's piped isn't wrapped, so an example's command stays on one line.
 - A mistyped option, an unknown command or a missing argument gets a few lines saying what's wrong and what was probably meant ("Did you mean --email?"), where it got the command's whole help.
 - Print plain text when the output is piped: no banner, version line or borders, with the note about the server on stderr. `FORCE_COLOR=1` keeps the terminal's look.
+- Commands that call the API write the note about the server (`FORMSPREE_API_URL`) to stderr in a terminal too, so stdout holds only the command's output.
 - Check for updates in the background, at most once a day and only in a terminal, instead of before every command.
 - Add `submissions list`, `get`, `delete` and `export`. In a terminal, `list` shows a page at a time and asks before the next one.
 - `forms get` asks, in a terminal, whether to show the submissions of the form. `--submissions` shows them without asking, and `--no-submissions` does not ask.

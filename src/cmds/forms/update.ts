@@ -3,7 +3,6 @@ import type { Args, Command } from '../../command.ts';
 import { withExamples } from '../../command.ts';
 import * as forms from '../../forms.ts';
 import * as log from '../../log.ts';
-import type { FormResponse } from '../../types.ts';
 import * as v1 from '../../v1.ts';
 
 const builder = (yargs: Argv) =>
@@ -19,7 +18,7 @@ const builder = (yargs: Argv) =>
       describe: "The form's new name",
     });
 
-const handler = v1.run(async (args: Args<typeof builder>) => {
+const handler = v1.run(async (args: Args<typeof builder>, formspree) => {
   const data = forms.body(args);
   if (!Object.keys(data).length) {
     throw new v1.UsageError(
@@ -27,14 +26,9 @@ const handler = v1.run(async (args: Args<typeof builder>) => {
     );
   }
 
-  const response = await v1.call<FormResponse>(args, {
-    method: 'patch',
-    path: `/api/v1/forms/${v1.segment(args.form)}`,
-    data,
-  });
-  if (!response) return;
+  const updated = await formspree.updateForm(args.form, data);
 
-  v1.print(args, response, ({ form }) => {
+  v1.print(args, updated, ({ form }) => {
     log.success(`Form updated: ${forms.line(form)}`);
     console.log('');
     forms.show(form);

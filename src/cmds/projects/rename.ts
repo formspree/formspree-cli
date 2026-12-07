@@ -3,7 +3,6 @@ import type { Args, Command } from '../../command.ts';
 import { withExamples } from '../../command.ts';
 import * as log from '../../log.ts';
 import * as projects from '../../projects.ts';
-import type { ProjectResponse } from '../../types.ts';
 import * as v1 from '../../v1.ts';
 
 const builder = (yargs: Argv) =>
@@ -20,15 +19,12 @@ const builder = (yargs: Argv) =>
       describe: 'Its new name',
     });
 
-const handler = v1.run(async (args: Args<typeof builder>) => {
-  const response = await v1.call<ProjectResponse>(args, {
-    method: 'patch',
-    path: `/api/v1/projects/${v1.segment(args.project)}`,
-    data: { name: args.name },
+const handler = v1.run(async (args: Args<typeof builder>, formspree) => {
+  const renamed = await formspree.updateProject(args.project, {
+    name: args.name,
   });
-  if (!response) return;
 
-  v1.print(args, response, ({ project }) => {
+  v1.print(args, renamed, ({ project }) => {
     log.success(`Project renamed: ${projects.line(project)}`);
   });
 });

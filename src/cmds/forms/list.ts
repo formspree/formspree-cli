@@ -4,7 +4,6 @@ import type { Args, Command } from '../../command.ts';
 import { withExamples } from '../../command.ts';
 import * as forms from '../../forms.ts';
 import * as log from '../../log.ts';
-import type { FormsResponse } from '../../types.ts';
 import * as v1 from '../../v1.ts';
 
 const builder = (yargs: Argv) =>
@@ -13,15 +12,10 @@ const builder = (yargs: Argv) =>
     describe: "Only this project's forms, by its id",
   });
 
-const handler = v1.run(async (args: Args<typeof builder>) => {
-  const response = await v1.call<FormsResponse>(args, {
-    method: 'get',
-    path: '/api/v1/forms',
-    params: args.project ? { project_id: args.project } : undefined,
-  });
-  if (!response) return;
+const handler = v1.run(async (args: Args<typeof builder>, formspree) => {
+  const listed = await formspree.listForms({ project: args.project });
 
-  v1.print(args, response, (data) => {
+  v1.print(args, listed, (data) => {
     if (!data.forms.length) {
       log.meta('No forms yet');
       return;

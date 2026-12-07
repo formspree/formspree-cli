@@ -2,9 +2,9 @@ import type { Argv } from 'yargs';
 import type { Args, Command } from '../../command.ts';
 import { withExamples } from '../../command.ts';
 import * as forms from '../../forms.ts';
+import type { Formspree } from '../../formspree.ts';
 import * as log from '../../log.ts';
 import * as prompt from '../../prompt.ts';
-import type { FormsResponse } from '../../types.ts';
 import * as v1 from '../../v1.ts';
 
 const builder = (yargs: Argv) =>
@@ -31,10 +31,12 @@ interface Target {
 
 /**
  * Asks which form to delete, for when no id was given. Resolves with
- * undefined when there's nothing to pick: the forms couldn't be listed,
- * which has been reported by then, or there are none.
+ * undefined when there are none to pick from.
  */
-const pick = async (args: DeleteArgs): Promise<Target | undefined> => {
+const pick = async (
+  args: DeleteArgs,
+  formspree: Formspree,
+): Promise<Target | undefined> => {
   if (args.json || !prompt.interactive()) {
     throw new v1.UsageError(
       'Say which form to delete: formspree forms delete <form>',
@@ -51,27 +53,23 @@ const pick = async (args: DeleteArgs): Promise<Target | undefined> => {
     );
   }
 
-  const listed = await v1.call<FormsResponse>(args, {
-    method: 'get',
-    path: '/api/v1/forms',
-  });
-  if (!listed) return undefined;
+  const listed = await formspree.listForms();
 
-  if (!listed.data.forms.length) {
+  if (!listed.forms.length) {
     log.meta('No forms to delete');
     return undefined;
   }
 
   const form = await prompt.session((p) =>
-    forms.pick(p, 'Form to delete', listed.data.forms),
+    forms.pick(p, 'Form to delete', listed.forms),
   );
   return { id: form.id, title: forms.line(form) };
 };
 
-const handler = v1.run(async (args: DeleteArgs) => {
+const handler = v1.run(async (args: DeleteArgs, formspree) => {
   const target =
     args.form === undefined
-      ? await pick(args)
+      ? await pick(args, formspree)
       : { id: args.form, title: args.form };
   if (!target) return;
 
@@ -103,11 +101,7 @@ const handler = v1.run(async (args: DeleteArgs) => {
     }
   }
 
-  const response = await v1.call(args, {
-    method: 'delete',
-    path: `/api/v1/forms/${v1.segment(target.id)}`,
-  });
-  if (!response) return;
+  await formspree.deleteForm(target.id);
 
   if (args.json) {
     console.log(JSON.stringify({ deleted: target.id }, null, 2));

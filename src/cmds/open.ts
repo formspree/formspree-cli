@@ -5,9 +5,9 @@ import type { Args, Command } from '../command.ts';
 import { withExamples } from '../command.ts';
 import * as failure from '../failure.ts';
 import * as forms from '../forms.ts';
+import type { Formspree } from '../formspree.ts';
 import * as log from '../log.ts';
 import * as oauth from '../oauth.ts';
-import type { FormResponse, ProjectResponse } from '../types.ts';
 import * as v1 from '../v1.ts';
 
 const DOCS = 'https://help.formspree.io';
@@ -32,26 +32,20 @@ const isProject = (id: string): boolean => /^(proj_|\d+$)/.test(id);
 
 /**
  * The page to open. A form or project is looked up, since its page is
- * where the API says it is. Resolves with undefined when it can't be
- * found, which has been reported by then.
+ * where the API says it is. Resolves with undefined when the API gave
+ * no link, which has been reported by then.
  */
-const page = async (args: OpenArgs): Promise<string | undefined> => {
+const page = async (
+  args: OpenArgs,
+  formspree: Formspree,
+): Promise<string | undefined> => {
   const { target } = args;
   if (target === undefined) return `${oauth.endpoint()}/forms`;
   if (target === 'docs') return DOCS;
 
-  // With --url, stdout is for the link alone.
-  const quiet = Boolean(args.url);
-
   if (isProject(target)) {
-    const response = await v1.call<ProjectResponse>(
-      args,
-      { method: 'get', path: `/api/v1/projects/${v1.segment(target)}` },
-      { quiet },
-    );
-    if (!response) return undefined;
-
-    const dashboard = response.data.project.links?.dashboard;
+    const { project } = await formspree.getProject(target);
+    const dashboard = project.links?.dashboard;
     if (!dashboard) {
       failure.report(args, {
         code: 'NO_DASHBOARD_LINK',
@@ -61,16 +55,12 @@ const page = async (args: OpenArgs): Promise<string | undefined> => {
     return dashboard;
   }
 
-  const response = await v1.call<FormResponse>(
-    args,
-    { method: 'get', path: `/api/v1/forms/${v1.segment(target)}` },
-    { quiet },
-  );
-  return response ? forms.dashboardUrl(response.data.form) : undefined;
+  const { form } = await formspree.getForm(target);
+  return forms.dashboardUrl(form);
 };
 
-const handler = v1.run(async (args: OpenArgs) => {
-  const url = await page(args);
+const handler = v1.run(async (args: OpenArgs, formspree) => {
+  const url = await page(args, formspree);
   if (!url) return;
 
   if (args.json) {

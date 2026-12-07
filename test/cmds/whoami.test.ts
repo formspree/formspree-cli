@@ -366,7 +366,7 @@ describe('with an API key', () => {
   });
 });
 
-it('uses FORMSPREE_API_URL and says so', async () => {
+it('uses FORMSPREE_API_URL and says so on stderr', async () => {
   fs.writeFileSync(
     credentialsFile,
     JSON.stringify({
@@ -390,9 +390,10 @@ it('uses FORMSPREE_API_URL and says so', async () => {
 
   const config = request.mock.calls[0]?.[0];
   expect(config?.url).toBe('https://review.formspree.io/api/v1/accounts');
-  expect(output(console.log)).toContain(
+  expect(output(console.error)).toContain(
     'Using https://review.formspree.io (FORMSPREE_API_URL)',
   );
+  expect(output(console.log)).not.toContain('FORMSPREE_API_URL');
   expect(process.exitCode).toBeUndefined();
 });
 

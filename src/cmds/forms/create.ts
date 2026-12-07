@@ -1,16 +1,12 @@
 import type { Argv } from 'yargs';
-import type { ApiResponse } from '../../api.ts';
 import type { Args, Command } from '../../command.ts';
 import { withExamples } from '../../command.ts';
 import * as forms from '../../forms.ts';
+import { optional } from '../../formspree.ts';
+import type { Formspree } from '../../formspree.ts';
 import * as log from '../../log.ts';
 import * as prompt from '../../prompt.ts';
-import type {
-  AccountsResponse,
-  CreateFormBody,
-  FormResponse,
-  ProjectsResponse,
-} from '../../types.ts';
+import type { CreateFormBody } from '../../types.ts';
 import * as v1 from '../../v1.ts';
 
 const builder = (yargs: Argv) =>
@@ -41,7 +37,7 @@ type CreateArgs = Args<typeof builder>;
 /** The questions a create was asked through, for it to finish off. */
 interface Session {
   /** Stops the spinner, which says so if the form wasn't created. */
-  settled(response: ApiResponse<FormResponse> | null): void;
+  settled(created: boolean): void;
   /** Ends the questions, once the form's details are under them. */
   close(): void;
 }
@@ -51,26 +47,29 @@ interface Session {
  * bare, so it copies clean, and what's left to do in a box. With a
  * `session` the note is drawn as the last part of the questions.
  */
-const create = async (args: CreateArgs, session?: Session): Promise<void> => {
+const create = async (
+  args: CreateArgs,
+  formspree: Formspree,
+  session?: Session,
+): Promise<void> => {
   const data: CreateFormBody = forms.body(args);
   if (args.project !== undefined) data.project_id = args.project;
   if (args.projectName !== undefined) data.project = args.projectName;
   if (args.account !== undefined) data.account_id = args.account;
 
-  const response = await v1.call<FormResponse>(
-    args,
-    {
-      method: 'post',
-      path: '/api/v1/forms',
-      data,
-      headers: v1.idempotencyHeaders(args),
-    },
-    { settled: session?.settled },
-  );
-  if (!response) return;
+  let created;
+  try {
+    created = await formspree.createForm(data, {
+      idempotencyKey: args.idempotencyKey,
+    });
+  } catch (error) {
+    session?.settled(false);
+    throw error;
+  }
+  session?.settled(true);
 
-  v1.print(args, response, ({ form, next_steps }) => {
-    if (v1.replayed(response)) {
+  v1.print(args, created.body, ({ form, next_steps }) => {
+    if (created.replayed) {
       log.meta(
         'An earlier request used this idempotency key. Nothing new was created.',
       );
@@ -88,7 +87,7 @@ const create = async (args: CreateArgs, session?: Session): Promise<void> => {
   });
 };
 
-const handler = v1.run(async (args: CreateArgs) => {
+const handler = v1.run(async (args: CreateArgs, formspree) => {
   // The options that say what the form is. With none of them, in a
   // terminal, the command asks instead. --project, --project-name and
   // --account only say where it goes: each answers its own question, and
@@ -104,26 +103,16 @@ const handler = v1.run(async (args: CreateArgs) => {
     args.stdin,
   ];
   if (!v1.asks(args, contents)) {
-    await create(args);
+    await create(args, formspree);
     return;
   }
 
-  const owners = await v1.call<AccountsResponse>(args, {
-    method: 'get',
-    path: '/api/v1/accounts',
-  });
-  if (!owners) return;
+  const { accounts } = await formspree.listAccounts();
 
   // The projects are only for the project question. A login that can't
   // list them can still name one.
   const placed = args.project !== undefined || args.projectName !== undefined;
-  const listed = placed
-    ? null
-    : await v1.call<ProjectsResponse>(
-        args,
-        { method: 'get', path: '/api/v1/projects' },
-        { optional: true },
-      );
+  const listed = placed ? null : await optional(formspree.listProjects());
 
   await prompt.session(async (p) => {
     p.intro('New form');
@@ -132,27 +121,24 @@ const handler = v1.run(async (args: CreateArgs) => {
       project: args.project,
       projectName: args.projectName,
       account: args.account,
-      accounts: owners.data.accounts,
-      projects: listed?.data.projects ?? [],
+      accounts,
+      projects: listed?.projects ?? [],
     });
 
     const spinner = p.spinner({ guide: false });
     spinner.start('Creating the form');
-    await create(
-      { ...args, ...answers },
-      {
-        settled: (response) => {
-          // The note under it says so: no line of the spinner's own.
-          if (response) {
-            spinner.clear();
-          } else {
-            spinner.error('The form was not created');
-          }
-        },
-        // The snippet is printed outside the prompts, so it copies clean.
-        close: () => p.outro('Add it to your site with the HTML below.'),
+    await create({ ...args, ...answers }, formspree, {
+      settled: (created) => {
+        // The note under it says so: no line of the spinner's own.
+        if (created) {
+          spinner.clear();
+        } else {
+          spinner.error('The form was not created');
+        }
       },
-    );
+      // The snippet is printed outside the prompts, so it copies clean.
+      close: () => p.outro('Add it to your site with the HTML below.'),
+    });
   });
 });
 

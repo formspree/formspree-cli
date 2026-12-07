@@ -41,7 +41,7 @@ const builder = (yargs: Argv) =>
       describe: "Each submission's fields. --no-content lists ids and times",
     });
 
-const handler = v1.run(async (args: Args<typeof builder>) => {
+const handler = v1.run(async (args: Args<typeof builder>, formspree) => {
   submissions.checkLimit(args.limit);
   if (args.cursor && (args.after ?? args.before) !== undefined) {
     throw new v1.UsageError(
@@ -53,7 +53,7 @@ const handler = v1.run(async (args: Args<typeof builder>) => {
     text === undefined ? undefined : submissions.parseTime(flag, text);
   const after = time('--after', args.after);
   const before = time('--before', args.before);
-  await submissions.list(args, args.form, {
+  await submissions.list(args, formspree, args.form, {
     limit: args.limit,
     cursor: args.cursor,
     after,
